@@ -1,0 +1,124 @@
+// 共用工具：存檔、發音、語音輸入、AI
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pick = (a, n) => shuffle(a).slice(0, n);
+const day = (d = new Date()) => Math.floor((d.getTime() - d.getTimezoneOffset() * 6e4) / 864e5);
+const cap = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
+let toastT; const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); };
+const ls = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } } };
+
+/* ── 學習紀錄：本機立即存，登入時同步到個人私有資料 ── */
+const blank = () => ({ v: 1, reset: 0, done: {}, steps: {}, srs: {}, own: {}, gen: {}, days: {}, sk: {}, tk: { d: 0 }, set: { at: 0, lv: null, goal: 30, rate: 1, src: 'claude' } });
+const KEY = 'ywt-progress';
+const maxMap = (a = {}, b = {}) => { const o = { ...a }; for (const k in b) o[k] = Math.max(o[k] || 0, b[k]); return o; };
+function merge(a, b) {
+  a = { ...blank(), ...a }; b = { ...blank(), ...b };
+  if (a.reset !== b.reset) return a.reset > b.reset ? a : b;
+  const steps = { ...a.steps }; for (const k in b.steps) steps[k] = { ...steps[k], ...b.steps[k] };
+  const srs = { ...a.srs }; for (const k in b.srs) if (!srs[k] || b.srs[k][2] > srs[k][2]) srs[k] = b.srs[k];
+  const keep = (x, y) => { const o = { ...y, ...x }; for (const k in o) if (x[k] === 0 || y[k] === 0) o[k] = 0; return o; };
+  return { v: 1, reset: a.reset, done: maxMap(a.done, b.done), steps, srs, own: keep(a.own, b.own), gen: keep(a.gen, b.gen), days: maxMap(a.days, b.days), sk: maxMap(a.sk, b.sk),
+    tk: a.tk.d === b.tk.d ? { ...a.tk, ...b.tk } : a.tk.d > b.tk.d ? a.tk : b.tk, set: { ...blank().set, ...(a.set.at >= b.set.at ? a.set : b.set) } };
+}
+let S = merge(blank(), ls.get(KEY, {})), ref = null, syncT, syncing = false, syncState = '只存在這個瀏覽器';
+function save() { ls.set(KEY, S); clearTimeout(syncT); if (ref) syncT = setTimeout(sync, 1500); }
+async function sync() {
+  if (!ref || syncing) return; syncing = true;
+  try {
+    const snap = await ref.get();
+    if (snap.metadata?.fromCache) throw 0;            // 沒讀到最新版就先不覆寫
+    if (snap.exists) S = merge(S, JSON.parse(snap.data().json));
+    ls.set(KEY, S);
+    const json = JSON.stringify(S);
+    if (!snap.exists || snap.data().json !== json) await ref.set({ json });
+    syncState = '已同步到你的帳號，換裝置也能接著學';
+  } catch { syncState = '暫時無法同步，紀錄先存在這個瀏覽器'; clearTimeout(syncT); syncT = setTimeout(sync, 30000); }
+  syncing = false;
+}
+(async () => {
+  const [db, user] = await Promise.all([cap('db'), cap('user')]);
+  if (!db || !user) return; const id = await user.id(); if (!id) return;
+  ref = db.doc('data/users/' + id + '/progress'); await sync(); document.dispatchEvent(new Event('synced'));
+})().catch(() => { });
+
+/* ── 經驗值、連續天數、能力 ── */
+function gain(n, sk, task) {
+  const d = day(); S.days[d] = (S.days[d] || 0) + n; if (sk) S.sk[sk] = (S.sk[sk] || 0) + n;
+  if (task) { if (S.tk.d !== d) S.tk = { d }; S.tk[task] = 1; } save();
+}
+const did = t => S.tk.d === day() && S.tk[t];
+function streak() { let d = day(), n = 0; if (!S.days[d]) d--; while (S.days[d]) { n++; d--; } return n; }
+
+/* ── 字典與間隔複習 ── */
+const DICT = {}; const addDict = w => { const k = w.w.toLowerCase(); if (!DICT[k]) DICT[k] = w; };
+UNITS.forEach(u => u.words.forEach(addDict)); PRO.forEach(p => p.terms.forEach(addDict));
+READS.forEach(r => r.gloss.forEach(([w, z]) => addDict({ w, z, p: '', e: '', ez: '' })));
+const genList = () => Object.entries(S.gen).filter(e => e[1]).map(e => ({ ...e[1], id: e[0], gen: 1 }));
+const getWord = k => S.own[k] || DICT[k] || genList().flatMap(g => g.terms).find(t => t.w.toLowerCase() === k);
+const GAP = [0, 1, 3, 7, 16, 35, 90];
+const learn = w => { const k = w.w.toLowerCase(); if (!S.srs[k] || S.srs[k][0] < 0) S.srs[k] = [0, day(), Date.now()]; };
+const lapse = w => { S.srs[w.w.toLowerCase()] = [0, day(), Date.now()]; };
+const due = () => Object.keys(S.srs).filter(k => S.srs[k][0] >= 0 && S.srs[k][1] <= day() && getWord(k));
+const known = () => Object.values(S.srs).filter(x => x[0] >= 3).length;
+function lookup(s) {
+  const k = s.toLowerCase().replace(/’/g, "'"); const t = [k, k.replace(/'s$/, ''), k.replace(/ies$/, 'y'), k.replace(/es$/, ''), k.replace(/s$/, ''), k.replace(/ied$/, 'y'), k.replace(/d$/, ''), k.replace(/ed$/, ''), k.replace(/ing$/, ''), k.replace(/ing$/, 'e'), k.replace(/ly$/, '')];
+  for (const x of t) { const w = getWord(x); if (w) return w; }
+  const v = IRREG.find(r => r.slice(0, 3).some(c => c.split(' / ').includes(k))); return v ? { w: v[0], p: 'v.', z: v[3], e: '', ez: '' } : null;
+}
+
+/* ── 發音：優先使用 Claude 語音，失敗時改用瀏覽器語音 ── */
+let tts = null, sayId = 0; cap('tts').then(t => { tts = t; });
+const synth = window.speechSynthesis; let voices = []; const loadV = () => { voices = synth ? synth.getVoices().filter(v => /^en/i.test(v.lang)) : []; }; loadV(); synth?.addEventListener?.('voiceschanged', loadV);
+function browserSay(text, rate, alt) {
+  return new Promise(res => {
+    if (!synth) { toast('這個瀏覽器沒有英文語音'); return res(false); }
+    synth.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = rate;
+    const us = voices.filter(v => /en[-_]US/i.test(v.lang)), pool = us.length ? us : voices; if (pool.length) u.voice = pool[alt ? 1 % pool.length : 0];
+    const t = setTimeout(() => res(true), 2500 + text.length * 130 / rate); u.onend = u.onerror = () => { clearTimeout(t); res(true); }; synth.speak(u);
+  });
+}
+function hush() { sayId++; try { tts?.stop(); } catch { } synth?.cancel(); }
+async function say(text, { slow, alt } = {}) {
+  hush(); const me = sayId, rate = Math.min(1.5, Math.max(.7, S.set.rate * (slow ? .72 : 1)));
+  if (tts && S.set.src === 'claude') {
+    const t0 = Date.now();
+    try { await tts.speak(text, { rate, language: 'en', voice: alt ? 'glassy' : 'buttery' }); return me === sayId; }
+    catch (e) { if (me !== sayId) return false; if (e?.code === 'not_granted') tts = null; if (Date.now() - t0 > 2500) return false; }
+  }
+  await browserSay(text, rate, alt); return me === sayId;
+}
+const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg>';
+const sayB = (t, slow) => `<button class="say${slow ? ' slow' : ''}" type="button" data-say="${esc(t)}"${slow ? ' data-slow="1"' : ''} aria-label="${slow ? '慢速播放' : '播放'}：${esc(t.slice(0, 40))}">${slow ? '慢' : ICON}</button>`;
+document.addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (b) { say(b.dataset.say, { slow: b.dataset.slow }); } });
+
+/* ── 比對 ── */
+const NUM = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const norm = s => s.toLowerCase().replace(/[’‘]/g, "'").replace(/\bcan't\b/g, 'cannot').replace(/\bcan not\b/g, 'cannot').replace(/\bwon't\b/g, 'will not').replace(/n't\b/g, ' not').replace(/'m\b/g, ' am').replace(/'re\b/g, ' are').replace(/'ve\b/g, ' have').replace(/'ll\b/g, ' will').replace(/'d\b/g, ' would')
+  .replace(/\b(it|he|she|that|this|there|here|what|where|who|how|everyone|name)'s\b/g, '$1 is').replace(/\blet's\b/g, 'let us').replace(/'/g, '').replace(/\bok\b/g, 'okay').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').map(w => /^\d+$/.test(w) && NUM[+w] || w).filter(Boolean);
+const same = (a, b) => norm(a).join(' ') === norm(b).join(' ');
+function diff(target, got) {  // 逐字比對：LCS
+  const raw = target.split(/\s+/), T = raw.map(w => norm(w).join(' ')), A = T.flatMap((t, i) => t ? t.split(' ').map(x => [x, i]) : []), G = norm(got), m = A.length, n = G.length, L = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+  for (let i = m; i--;) for (let j = n; j--;) L[i][j] = A[i][0] === G[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const miss = new Set(); let i = 0, j = 0; while (i < m) { if (j < n && A[i][0] === G[j]) { i++; j++; } else if (j < n && L[i][j + 1] >= L[i + 1][j]) j++; else { miss.add(A[i][1]); i++; } }
+  return { score: m ? Math.round(L[0][0] / m * 100) : 0, html: raw.map((w, i) => `<span class="${miss.has(i) ? 'miss' : 'hit'}">${esc(w)}</span>`).join(' ') };
+}
+
+/* ── 語音輸入 ── */
+let mic = null; const micReady = cap('dictation').then(d => { mic = d; if (d) document.dispatchEvent(new Event('mic')); return d; });
+let micUser = null;   // 目前使用麥克風的元件
+micReady.then(d => {
+  if (!d) return;
+  d.onPartial(({ text }) => micUser?.part(text)); d.onFinal(({ text }) => micUser?.final(text));
+  d.onState(({ state, reason }) => { micUser?.state(state); if (state === 'idle') { const u = micUser; micUser = null; u?.end(reason); } });
+});
+function listen(user) {  // 必須直接由點擊呼叫
+  if (micUser) { mic.stop().catch(() => { }); return; }
+  hush(); micUser = user;
+  mic.start({ language: 'en' }).catch(e => { micUser = null; user.state('idle'); toast(e.code === 'not_granted' ? '麥克風未獲允許，可以改用鍵盤輸入' : e.code === 'unavailable' ? '這裡無法使用語音輸入，請改用鍵盤' : '沒有聽到聲音，請再試一次'); if (e.code === 'not_granted' || e.code === 'unavailable') { mic = null; $$('.mic').forEach(b => b.hidden = true); } });
+}
+
+/* ── AI ── */
+let sample = null, aiKnown = false; cap('sample').then(s => { sample = s; aiKnown = true; document.dispatchEvent(new Event('ai')); });
+const AIERR = e => e?.code === 'rate_limited' ? '目前使用量已達上限，請稍後再試。' : e?.code === 'not_granted' ? '你尚未允許這個頁面使用 AI，可在頁面權限中開啟。' : 'AI 暫時沒有回應，請再試一次。';
+const noAI = '在 Claude 中登入並開啟這個頁面，就能使用 AI 功能。其他課程不受影響。';
