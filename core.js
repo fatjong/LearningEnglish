@@ -121,4 +121,10 @@ function listen(user) {  // 必須直接由點擊呼叫
 /* ── AI ── */
 let sample = null, aiKnown = false; cap('sample').then(s => { sample = s; aiKnown = true; document.dispatchEvent(new Event('ai')); });
 const AIERR = e => e?.code === 'rate_limited' ? '目前使用量已達上限，請稍後再試。' : e?.code === 'not_granted' ? '你尚未允許這個頁面使用 AI，可在頁面權限中開啟。' : 'AI 暫時沒有回應，請再試一次。';
-const noAI = '在 Claude 中登入並開啟這個頁面，就能使用 AI 功能。其他課程不受影響。';
+const noAI = '這個網址沒有內建 AI。要直接使用 AI 功能，請在 Claude 中開啟英文通。其他課程不受影響。';
+// 沒有內建 AI 時：複製提示詞，貼到 Claude 對話使用
+function copyBox(el, prompt, what) {
+  el.innerHTML = `<div class="note"><b>這個網址沒有內建 AI</b><p>按「複製」，再到 Claude 的對話框貼上送出，就能${esc(what)}。</p><div class="row"><button type="button" class="btn hot cp">複製</button><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">開啟 Claude</a></div><textarea class="field ct" readonly hidden aria-label="要複製的內容" style="margin-top:12px"></textarea></div>`;
+  const b = $('.cp', el), t = $('.ct', el); t.value = prompt;
+  b.onclick = async () => { try { await navigator.clipboard.writeText(prompt); b.textContent = '已複製'; toast('已複製，到 Claude 貼上即可'); } catch { t.hidden = false; t.focus(); t.select(); toast('請長按選取文字後複製'); } };
+}
