@@ -146,10 +146,15 @@ function remoteAI() {
   f.json = async i => { const s = await remoteAsk(msgs(i), true); return JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)); };
   return f;
 }
-let sample = null, aiKnown = false; const setAI = s => { sample = s; document.body.classList.toggle('ai-on', !!s); };   /* 沒有語言模型時，.needai 按鈕會隱藏 */
+let sample = null, aiKnown = false; const canUnlock = () => !sample && !inClaude && goodUrl(aiConf().url);   /* 有中繼站網址，只差通行碼 */
+const setAI = s => { sample = s; document.body.classList.toggle('ai-on', !!s || canUnlock()); };   /* 沒有語言模型時，.needai 按鈕會隱藏 */
  cap('sample').then(s => { setAI(s || remoteAI()); aiKnown = true; document.dispatchEvent(new Event('ai')); });
 const AIERR = e => e?.code === 'passcode' ? '通行碼不正確，請到「設定」重新輸入。' : e?.code === 'key' ? 'Gemini 金鑰無效或沒有權限，請檢查 Apps Script 的指令碼屬性。' : e?.code === 'setup' ? 'Apps Script 還沒設定 GEMINI_KEY 或 PASSCODE。' : e?.code === 'too_long' ? '內容太長，請縮短後再試。' : e?.code === 'network' ? '連不上 AI 中繼站。請檢查網路、網址，以及部署時是否選了「所有人」都能存取。' : e?.code === 'rate_limited' ? '目前使用量已達上限，請稍後再試。' : e?.code === 'not_granted' ? '你尚未允許這個頁面使用 AI，可在頁面權限中開啟。' : 'AI 暫時沒有回應，請再試一次。';
 const noAI = '線上 AI 還沒連線。請到「設定」輸入通行碼，或在 Claude 中開啟英文通。';
+// 還沒輸入通行碼就使用 AI：帶到設定頁，完成後可以回到原本的頁面
+let unlockFrom = '';
+function askCode() { unlockFrom = location.hash.slice(1) || 'today'; location.hash = 'me'; }
+function lockBox(el) { el.innerHTML = '<div class="note"><b>使用 AI 功能需要通行碼</b><p>到「設定」輸入一次，這台裝置就會記住。</p><button type="button" class="btn hot">到設定輸入通行碼</button></div>'; $('button', el).onclick = askCode; }
 // 沒有內建 AI 時：複製提示詞，貼到 Claude 對話使用
 function copyBox(el, prompt, what) {
   el.innerHTML = `<div class="note"><b>線上 AI 還沒連線</b><p>到<a href="#me">設定</a>輸入通行碼就能直接使用。也可以按「複製」，再到 Claude 的對話框貼上送出，就能${esc(what)}。</p><div class="row"><button type="button" class="btn hot cp">複製</button><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">開啟 Claude</a></div><textarea class="field ct" readonly hidden aria-label="要複製的內容" style="margin-top:12px"></textarea></div>`;
