@@ -52,7 +52,7 @@ function streak() { let d = day(), n = 0; if (!S.days[d]) d--; while (S.days[d])
 
 /* ── 字典與間隔複習 ── */
 const DICT = {}; const addDict = w => { const k = w.w.toLowerCase(); if (!DICT[k]) DICT[k] = w; };
-UNITS.forEach(u => u.words.forEach(addDict)); PRO.forEach(p => p.terms.forEach(addDict));
+UNITS.forEach(u => u.words.forEach(addDict)); PRO.forEach(p => p.terms.forEach(addDict)); WORDS.forEach(addDict);
 READS.forEach(r => r.gloss.forEach(([w, z]) => addDict({ w, z, p: '', e: '', ez: '' })));
 const genList = () => Object.entries(S.gen).filter(e => e[1]).map(e => ({ ...e[1], id: e[0], gen: 1 }));
 const getWord = k => S.own[k] || DICT[k] || genList().flatMap(g => g.terms).find(t => t.w.toLowerCase() === k);
@@ -70,11 +70,11 @@ function lookup(s) {
 /* ── 發音：優先使用 Claude 語音，失敗時改用瀏覽器語音 ── */
 let tts = null, sayId = 0; cap('tts').then(t => { tts = t; });
 const synth = window.speechSynthesis; let voices = []; const loadV = () => { voices = synth ? synth.getVoices().filter(v => /^en/i.test(v.lang)) : []; }; loadV(); synth?.addEventListener?.('voiceschanged', loadV);
-function browserSay(text, rate, alt) {
+function browserSay(text, rate, alt, zh) {
   return new Promise(res => {
     if (!synth) { toast('這個瀏覽器沒有英文語音'); return res(false); }
-    synth.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = rate;
-    const us = voices.filter(v => /en[-_]US/i.test(v.lang)), pool = us.length ? us : voices; if (pool.length) u.voice = pool[alt ? 1 % pool.length : 0];
+    synth.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = zh ? 'zh-TW' : 'en-US'; u.rate = rate;
+    const us = voices.filter(v => /en[-_]US/i.test(v.lang)), pool = us.length ? us : voices; if (zh) { const v = synth.getVoices().filter(v => /^zh/i.test(v.lang)); const t = v.find(v => /TW|Hant/i.test(v.lang)) || v[0]; if (t) u.voice = t; } else if (pool.length) u.voice = pool[alt ? 1 % pool.length : 0];
     const t = setTimeout(() => res(true), 2500 + text.length * 130 / rate); u.onend = u.onerror = () => { clearTimeout(t); res(true); }; synth.speak(u);
   });
 }
@@ -87,6 +87,16 @@ async function say(text, { slow, alt } = {}) {
     catch (e) { if (me !== sayId) return false; if (e?.code === 'not_granted') tts = null; if (Date.now() - t0 > 2500) return false; }
   }
   await browserSay(text, rate, alt); return me === sayId;
+}
+// 答對時：先說「答對了」，再把答案念一遍
+async function praise(en) {
+  if (S.set.praise === 0) return; hush(); const me = sayId, rate = Math.min(1.5, Math.max(.7, S.set.rate));
+  if (tts && S.set.src === 'claude') {
+    const t0 = Date.now();
+    try { await tts.speak([{ text: '答對了！', language: 'zh' }, ...(en ? [{ text: en, language: 'en' }] : [])], { rate }); return; }
+    catch (e) { if (me !== sayId) return; if (e?.code === 'not_granted') tts = null; if (Date.now() - t0 > 2500) return; }
+  }
+  await browserSay('答對了！', 1, 0, true); if (en && me === sayId) await browserSay(en, rate);
 }
 const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg>';
 const sayB = (t, slow) => `<button class="say${slow ? ' slow' : ''}" type="button" data-say="${esc(t)}"${slow ? ' data-slow="1"' : ''} aria-label="${slow ? '慢速播放' : '播放'}：${esc(t.slice(0, 40))}">${slow ? '慢' : ICON}</button>`;
@@ -119,12 +129,30 @@ function listen(user) {  // 必須直接由點擊呼叫
 }
 
 /* ── AI ── */
-let sample = null, aiKnown = false; cap('sample').then(s => { sample = s; aiKnown = true; document.dispatchEvent(new Event('ai')); });
-const AIERR = e => e?.code === 'rate_limited' ? '目前使用量已達上限，請稍後再試。' : e?.code === 'not_granted' ? '你尚未允許這個頁面使用 AI，可在頁面權限中開啟。' : 'AI 暫時沒有回應，請再試一次。';
-const noAI = '這個網址沒有內建 AI。要直接使用 AI 功能，請在 Claude 中開啟英文通。其他課程不受影響。';
+// 不在 Claude 裡時，改連自己的 Apps Script 中繼站。網址與通行碼只存在這台裝置。
+const inClaude = !!window.claude?.use, AIKEY = 'ywt-ai';
+const aiConf = () => { const c = ls.get(AIKEY, {}); return { url: c.url || (typeof AI_URL === 'string' ? AI_URL : '') || '', code: c.code || '' }; };
+const goodUrl = u => /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u);
+async function remoteAsk(messages, json, conf = aiConf()) {
+  const ab = new AbortController(), t = setTimeout(() => ab.abort(), 120000); let d;
+  try { const r = await fetch(conf.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: conf.code, messages, json }), signal: ab.signal }); d = await r.json(); }
+  catch { throw { code: 'network' }; } finally { clearTimeout(t); }
+  if (!d?.ok) throw { code: d?.code || 'error' }; return d.text;
+}
+function remoteAI() {
+  const c = aiConf(); if (inClaude || !goodUrl(c.url) || !c.code) return null;
+  const msgs = i => typeof i === 'string' ? [{ role: 'user', content: i }] : i;
+  const f = async i => ({ text: await remoteAsk(msgs(i), false) });
+  f.json = async i => { const s = await remoteAsk(msgs(i), true); return JSON.parse(s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1)); };
+  return f;
+}
+let sample = null, aiKnown = false; const setAI = s => { sample = s; document.body.classList.toggle('ai-on', !!s); };   /* 沒有語言模型時，.needai 按鈕會隱藏 */
+ cap('sample').then(s => { setAI(s || remoteAI()); aiKnown = true; document.dispatchEvent(new Event('ai')); });
+const AIERR = e => e?.code === 'passcode' ? '通行碼不正確，請到「設定」重新輸入。' : e?.code === 'key' ? 'Gemini 金鑰無效或沒有權限，請檢查 Apps Script 的指令碼屬性。' : e?.code === 'setup' ? 'Apps Script 還沒設定 GEMINI_KEY 或 PASSCODE。' : e?.code === 'too_long' ? '內容太長，請縮短後再試。' : e?.code === 'network' ? '連不上 AI 中繼站。請檢查網路、網址，以及部署時是否選了「所有人」都能存取。' : e?.code === 'rate_limited' ? '目前使用量已達上限，請稍後再試。' : e?.code === 'not_granted' ? '你尚未允許這個頁面使用 AI，可在頁面權限中開啟。' : 'AI 暫時沒有回應，請再試一次。';
+const noAI = '線上 AI 還沒連線。請到「設定」輸入通行碼，或在 Claude 中開啟英文通。';
 // 沒有內建 AI 時：複製提示詞，貼到 Claude 對話使用
 function copyBox(el, prompt, what) {
-  el.innerHTML = `<div class="note"><b>這個網址沒有內建 AI</b><p>按「複製」，再到 Claude 的對話框貼上送出，就能${esc(what)}。</p><div class="row"><button type="button" class="btn hot cp">複製</button><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">開啟 Claude</a></div><textarea class="field ct" readonly hidden aria-label="要複製的內容" style="margin-top:12px"></textarea></div>`;
+  el.innerHTML = `<div class="note"><b>線上 AI 還沒連線</b><p>到<a href="#me">設定</a>輸入通行碼就能直接使用。也可以按「複製」，再到 Claude 的對話框貼上送出，就能${esc(what)}。</p><div class="row"><button type="button" class="btn hot cp">複製</button><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">開啟 Claude</a></div><textarea class="field ct" readonly hidden aria-label="要複製的內容" style="margin-top:12px"></textarea></div>`;
   const b = $('.cp', el), t = $('.ct', el); t.value = prompt;
   b.onclick = async () => { try { await navigator.clipboard.writeText(prompt); b.textContent = '已複製'; toast('已複製，到 Claude 貼上即可'); } catch { t.hidden = false; t.focus(); t.select(); toast('請長按選取文字後複製'); } };
 }
