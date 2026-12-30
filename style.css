@@ -88,7 +88,7 @@ table{border-collapse:collapse;width:100%}th,td{text-align:start;padding:10px 8p
 .words b{font-size:20px}.words p{margin:2px 0;line-height:1.45}
 .hide .zh{filter:blur(7px);cursor:pointer}.hide .zh.peek{filter:none}
 @media(max-width:700px){.words{grid-template-columns:1fr}}
-.gram p{margin:.7em 0}.ex{display:grid;gap:4px;margin:18px 0}.ex div{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:center;padding:8px 0}
+.gram p{margin:.7em 0}.ex{display:grid;gap:4px;margin:18px 0}.ex>div{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:center;padding:8px 0}
 .ex b,.talk b{font-weight:600}
 .talk{display:grid;gap:4px}
 .talk>div{display:grid;grid-template-columns:44px 1fr;gap:12px;padding:10px;border-radius:var(--r);align-items:start}
