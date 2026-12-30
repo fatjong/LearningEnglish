@@ -5,20 +5,21 @@ const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { cons
 const pick = (a, n) => shuffle(a).slice(0, n);
 const day = (d = new Date()) => Math.floor((d.getTime() - d.getTimezoneOffset() * 6e4) / 864e5);
 const cap = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
-let toastT; const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); };
+let toastT; const quiet = { on: false };   // 還原上次測驗結果時，不重複加分或跳訊息
+const toast = m => { if (quiet.on) return; const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); };
 const ls = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } } };
 
 /* ── 學習紀錄：本機立即存，登入時同步到個人私有資料 ── */
-const blank = () => ({ v: 1, reset: 0, done: {}, steps: {}, srs: {}, own: {}, gen: {}, days: {}, sk: {}, tk: { d: 0 }, set: { at: 0, lv: null, goal: 30, rate: 1, src: 'claude' } });
+const blank = () => ({ v: 1, reset: 0, done: {}, steps: {}, srs: {}, own: {}, gen: {}, days: {}, sk: {}, ok: {}, tk: { d: 0 }, set: { at: 0, lv: null, goal: 30, rate: 1, src: 'claude' } });
 const KEY = 'ywt-progress';
 const maxMap = (a = {}, b = {}) => { const o = { ...a }; for (const k in b) o[k] = Math.max(o[k] || 0, b[k]); return o; };
 function merge(a, b) {
   a = { ...blank(), ...a }; b = { ...blank(), ...b };
   if (a.reset !== b.reset) return a.reset > b.reset ? a : b;
-  const steps = { ...a.steps }; for (const k in b.steps) steps[k] = { ...steps[k], ...b.steps[k] };
+  const steps = { ...a.steps }; for (const k in b.steps) steps[k] = maxMap(steps[k], b.steps[k]);
   const srs = { ...a.srs }; for (const k in b.srs) if (!srs[k] || b.srs[k][2] > srs[k][2]) srs[k] = b.srs[k];
   const keep = (x, y) => { const o = { ...y, ...x }; for (const k in o) if (x[k] === 0 || y[k] === 0) o[k] = 0; return o; };
-  return { v: 1, reset: a.reset, done: maxMap(a.done, b.done), steps, srs, own: keep(a.own, b.own), gen: keep(a.gen, b.gen), days: maxMap(a.days, b.days), sk: maxMap(a.sk, b.sk),
+  return { v: 1, reset: a.reset, done: maxMap(a.done, b.done), steps, srs, own: keep(a.own, b.own), gen: keep(a.gen, b.gen), days: maxMap(a.days, b.days), sk: maxMap(a.sk, b.sk), ok: maxMap(a.ok, b.ok),
     tk: a.tk.d === b.tk.d ? { ...a.tk, ...b.tk } : a.tk.d > b.tk.d ? a.tk : b.tk, set: { ...blank().set, ...(a.set.at >= b.set.at ? a.set : b.set) } };
 }
 let S = merge(blank(), ls.get(KEY, {})), ref = null, syncT, syncing = false, syncState = '只存在這個瀏覽器';
@@ -44,6 +45,7 @@ async function sync() {
 
 /* ── 經驗值、連續天數、能力 ── */
 function gain(n, sk, task) {
+  if (quiet.on) return;
   const d = day(); S.days[d] = (S.days[d] || 0) + n; if (sk) S.sk[sk] = (S.sk[sk] || 0) + n;
   if (task) { if (S.tk.d !== d) S.tk = { d }; S.tk[task] = 1; } save();
 }
@@ -54,6 +56,16 @@ function streak() { let d = day(), n = 0; if (!S.days[d]) d--; while (S.days[d])
 const DICT = {}; const addDict = w => { const k = w.w.toLowerCase(); if (!DICT[k]) DICT[k] = w; };
 UNITS.forEach(u => u.words.forEach(addDict)); PRO.forEach(p => p.terms.forEach(addDict)); WORDS.forEach(addDict);
 READS.forEach(r => r.gloss.forEach(([w, z]) => addDict({ w, z, p: '', e: '', ez: '' })));
+// 音標與插圖
+const WMAP = new Map(WORDS.map(w => [w.w.toLowerCase(), w]));
+const media = w => { const k = w.w.toLowerCase(), x = w.k ? w : WMAP.get(k), m = w.k ? [w.k, w.pic] : MEDIA[k] || (x ? [x.k, x.pic] : ['', '']); return { kk: m[0], pic: m[1] }; };
+const kkH = w => { const k = media(w).kk; return k ? `<span class="kk" lang="en">[${esc(k)}]</span>` : ''; };
+const svgH = c => c.split(' ').map(x => window.PICS?.[x] ? `<svg viewBox="0 0 36 36">${PICS[x]}</svg>` : '').join('');
+const picH = (w, cls = '') => { const c = typeof w === 'string' ? w : media(w).pic; return c ? `<i class="pic n${c.split(' ').length} ${cls}" data-p="${esc(c)}" aria-hidden="true">${svgH(c)}</i>` : ''; };
+document.addEventListener('pics', () => $$('.pic').forEach(e => { if (!e.firstChild) e.innerHTML = svgH(e.dataset.p); }));
+addEventListener('load', () => { const s = document.createElement('script'); s.src = 'pics.js'; document.head.append(s); });
+// 測驗進度：做到一半離開，回來從同一題繼續
+const QZ = 'ywt-quiz', qzGet = k => ls.get(QZ, {})[k], qzSet = (k, v) => { const m = ls.get(QZ, {}); if (v) m[k] = { ...v, t: Date.now() }; else delete m[k]; const ks = Object.keys(m).sort((a, b) => m[b].t - m[a].t); ks.slice(40).forEach(x => delete m[x]); ls.set(QZ, m); };
 const genList = () => Object.entries(S.gen).filter(e => e[1]).map(e => ({ ...e[1], id: e[0], gen: 1 }));
 const getWord = k => S.own[k] || DICT[k] || genList().flatMap(g => g.terms).find(t => t.w.toLowerCase() === k);
 const GAP = [0, 1, 3, 7, 16, 35, 90];

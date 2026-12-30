@@ -2,7 +2,8 @@
 const view = $('#view'), unit = id => UNITS.find(u => u.id === id), pro = id => PRO.find(p => p.id === id) || genList().find(p => p.id === id);
 const pageHead = (t, sub, extra = '') => `<div class="head"><div><h1>${t}</h1>${sub ? `<p class="mute">${sub}</p>` : ''}</div>${extra}</div>`;
 const back = (h, t) => `<a href="#${h}" class="btn">← ${t}</a>`;
-const wordRow = w => `<div>${sayB(w.w)}<div><b lang="en">${esc(w.w)}</b> <small>${esc(w.p)}</small><p class="zh">${esc(w.z)}</p>${w.e ? `<p lang="en">${esc(w.e)}</p><p class="mute zh">${esc(w.ez)}</p>` : ''}</div></div>`;
+const okTag = w => S.ok[w.w.toLowerCase()] ? '<small class="got">✓ 答對過</small>' : '';
+const wordRow = w => `<div class="wd ${media(w).pic ? '' : 'np'}">${picH(w)}<div><div class="row hd">${sayB(w.w)}<div><b lang="en">${esc(w.w)}</b> <small>${esc(w.p)}</small> ${okTag(w)}<br>${kkH(w)}</div></div><p class="zh">${esc(w.z)}</p>${w.e ? `<div class="exm">${sayB(w.e)}<div><p lang="en">${esc(w.e)}</p><p class="mute zh">${esc(w.ez)}</p></div></div>` : ''}<!--x--></div></div>`;
 const talkRows = t => `<div class="talk">${t.map((l, i) => `<div data-i="${i}">${sayB(l.e)}<div lang="en"><small>${esc(l.who)}</small><b>${esc(l.e)}</b><small class="zh" lang="zh-Hant">${esc(l.z)}</small></div></div>`).join('')}</div>`;
 const wrapWords = s => s.split(/([A-Za-z][A-Za-z'’-]*)/).map((p, i) => i % 2 ? `<span class="w" lang="en">${esc(p)}</span>` : esc(p)).join('');
 
@@ -13,6 +14,7 @@ const Q = {
   mc: ([q, a, b, c, why], extra) => ({ k: 'mc', q, a, opts: shuffle([a, b, c]), why, ...extra }),
   hear: (w, pool) => ({ k: 'mc', q: '聽發音，選出正確意思', say: w.w, a: w.z, opts: shuffle([w.z, ...others(w, pool, x => x.z)]), why: `${w.w}：${w.z}`, w }),
   hearS: (w, pool) => ({ k: 'mc', q: '這句話在說什麼？', say: w.e, a: w.ez, opts: shuffle([w.ez, ...others(w, pool.filter(x => x.ez), x => x.ez)]), why: w.e, w }),
+  pic: (w, pool) => media(w).pic ? { k: 'mc', q: '看圖選出正確的單字', pic: media(w).pic, sub: w.z, a: w.w, opts: shuffle([w.w, ...others(w, pool, x => x.w)]), w } : Q.toEn(w, pool),
   toEn: (w, pool) => ({ k: 'mc', q: `「${w.z}」的英文是？`, a: w.w, opts: shuffle([w.w, ...others(w, pool, x => x.w)]), why: w.e, w }),
   type: w => { const re = new RegExp('\\b' + w.w.replace(/[.*+?()[\]]/g, '\\$&') + '\\b', 'i'), in_ = re.test(w.e), hint = w.w.split(' ').map(x => x[0] + ' _'.repeat(x.length - 1)).join('　'); return { k: 'type', q: in_ ? w.e.replace(re, '____') : `寫出「${w.z}」的英文`, sub: (in_ ? w.ez + '　' : '') + hint, a: w.w, full: in_ ? w.e : '', why: `${w.w}：${w.z}`, w }; },
   dict: (e, z) => ({ k: 'type', q: '聽寫：把聽到的句子打出來', say: e, a: e, why: z, long: 1 }),
@@ -25,13 +27,14 @@ function spoken(it) {
   if (it.k === 'mc' && /_{2,}/.test(it.q) && !hasZh(it.q) && !hasZh(a)) return it.q.replace(/_{2,}/, a);
   return hasZh(a) ? '' : a;
 }
-function quiz(el, items, { sk = 'read', done, again }) {
-  let i = 0, ok = 0; const bad = [];
+function quiz(el, items, { sk = 'read', done, again, key, prev }) {
+  let i = 0, ok = 0, bad = [], got = 0, tot = items.length;   // got、tot 累計整份測驗；補做錯題會加回 got
+  const keep = (n, end) => key && qzSet(key, { items, i: n, ok, bad, got, tot, end });
   const show = () => {
     if (i >= items.length) return end();
     const it = items[i]; let val = '', used = [];
     el.innerHTML = `<div class="quiz"><div class="bar"><i style="width:${i / items.length * 100}%"></i></div><small>第 ${i + 1} 題，共 ${items.length} 題</small>
-      <div class="q">${esc(it.q)}</div>${it.sub ? `<p class="mute">${esc(it.sub)}</p>` : ''}${it.say ? `<div class="row" style="margin-bottom:16px">${sayB(it.say)}${sayB(it.say, 1)}</div>` : ''}
+      <div class="q">${esc(it.q)}</div>${it.pic ? picH(it.pic, 'lg') : ''}${it.sub ? `<p class="mute">${esc(it.sub)}</p>` : ''}${it.say ? `<div class="row" style="margin-bottom:16px">${sayB(it.say)}${sayB(it.say, 1)}</div>` : ''}
       <div class="body"></div><div class="res"></div></div>`;
     const body = $('.body', el);
     if (it.k === 'mc') {
@@ -51,34 +54,47 @@ function quiz(el, items, { sk = 'read', done, again }) {
     if (it.say) say(it.say);
   };
   const mark = (right, ans) => {
-    const it = items[i]; if (right) { ok++; praise(spoken(it)); } else { bad.push(it); if (it.w) { lapse(it.w); save(); } }
-    $('.res', el).innerHTML = `<div class="fb" role="status"><b class="${right ? 'ok' : 'no'}">${right ? '答對了' : '再記一次'}</b>${!right && ans ? `<p lang="en">${ans}</p>` : ''}${it.why ? `<p>${esc(it.why)}</p>` : ''}</div><button type="button" class="btn hot next">${i + 1 < items.length ? '下一題' : '看結果'}</button>`;
+    const it = items[i]; if (right) { ok++; if (it.w) { const k = it.w.w.toLowerCase(); S.ok[k] = (S.ok[k] || 0) + 1; save(); } praise(spoken(it)); } else { bad.push(it); if (it.w) { lapse(it.w); save(); } }
+    $('.res', el).innerHTML = `<div class="fb" role="status"><b class="${right ? 'ok' : 'no'}">${right ? '答對了' : '再記一次'}</b>${!right && ans ? `<p lang="en">${ans}</p>` : ''}${it.w ? `<div class="row hd" style="margin-top:10px">${it.pic ? '' : picH(it.w, 'sm')}${sayB(it.w.w)}<div><b lang="en">${esc(it.w.w)}</b> ${kkH(it.w)}<br>${esc(it.w.z)}</div></div>${it.w.e ? `<div class="exm">${sayB(it.w.e)}<div><p lang="en">${esc(it.w.e)}</p><p class="mute">${esc(it.w.ez)}</p></div></div>` : ''}` : it.why ? `<p>${esc(it.why)}</p>` : ''}</div><button type="button" class="btn hot next">${i + 1 < items.length ? '下一題' : '看結果'}</button>`;
+    keep(i + 1);
     const n = $('.next', el); n.onclick = () => { hush(); i++; show(); }; n.focus({ preventScroll: true }); n.scrollIntoView({ block: 'nearest' });
   };
-  const end = () => {
-    hush(); const p = Math.round(ok / items.length * 100); gain(ok * 2, sk);
-    el.innerHTML = `<div class="quiz"><div class="big">${p}%</div><p>答對 ${ok} 題，共 ${items.length} 題。</p>${bad.length ? `<h3 style="margin:18px 0 6px">需要加強</h3><ul>${bad.map(b => `<li><span lang="en">${esc(b.k === 'mc' ? b.a : b.a)}</span>${b.why && b.why !== b.a ? `<br><small>${esc(b.why)}</small>` : ''}</li>`).join('')}</ul>` : ''}<div class="row next"></div></div>`;
-    const r = $('.next', el); const re = document.createElement('button'); re.className = 'btn'; re.textContent = '再做一次'; re.onclick = () => { if (again) items = again(); i = ok = 0; bad.length = 0; show(); }; r.append(re); done?.(p, r);
+  const reset = a => { items = a; i = ok = 0; bad = []; };
+  const btn = (r, t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = t; b.onclick = fn; r.append(b); };
+  const end = (old) => {
+    hush(); if (!old) { got += ok; gain(ok * 2, sk); }
+    const p = Math.round(got / tot * 100); keep(items.length, 1);
+    el.innerHTML = `<div class="quiz">${old ? '<p class="mute">這是你上次的成績，進度已保留。</p>' : ''}<div class="big">${p}%</div><p>答對 ${got} 題，共 ${tot} 題。</p>${bad.length ? `<h3 style="margin:18px 0 6px">需要加強</h3><ul>${bad.map(b => `<li><span lang="en">${esc(b.a)}</span>${b.w ? ' ' + kkH(b.w) : ''}${b.why && b.why !== b.a ? `<br><small>${esc(b.why)}</small>` : b.w ? `<br><small>${esc(b.w.z)}</small>` : ''}</li>`).join('')}</ul>` : ''}<div class="row next"></div></div>`;
+    const r = $('.next', el);
+    if (bad.length) btn(r, `只補做答錯的 ${bad.length} 題`, () => { reset([...bad]); keep(0); show(); });
+    btn(r, '全部重做', () => { reset(again ? again() : i >= 0 && tot === items.length ? items : first); got = 0; tot = items.length; keep(0); show(); }); finishWith(p, r, old);
   };
+  const first = items, finishWith = (p, r, old) => { quiet.on = !!old; try { done?.(p, r); } finally { quiet.on = false; } };
+  const sv = key && qzGet(key);
+  if (sv?.items?.length) { ({ items, i, ok, bad, got, tot } = sv); if (sv.end) return end(true); if (i > 0) toast(i < items.length ? `從第 ${i + 1} 題繼續` : '繼續上次的測驗'); }
+  else if (prev) {   // 其他裝置或舊版完成的紀錄：只有成績，沒有題目
+    el.innerHTML = `<div class="quiz"><p class="mute">這一步已經完成，進度已保留。</p>${prev > 1 ? `<div class="big">${prev}%</div>` : ''}<div class="row next"></div></div>`; const r = $('.next', el);
+    btn(r, '再挑戰一次', () => { keep(0); show(); }); return finishWith(Math.max(prev, 80), r, true);
+  }
   show();
 }
 const nextBtn = (r, t, fn) => { const b = document.createElement('button'); b.className = 'btn hot'; b.textContent = t; b.onclick = fn; r.prepend(b); };
 
 /* ───── 跟讀評分 ───── */
-function speakBox(el, lines, { done } = {}) {
-  let i = 0, best = {};
+function speakBox(el, lines, { done, key } = {}) {
+  let { i = 0, best = {} } = key && qzGet(key) || {}; if (i >= lines.length) i = 0;
   const show = () => {
-    const l = lines[i];
+    const l = lines[i]; if (key) qzSet(key, { i, best });
     el.innerHTML = `<div class="panel"><small>第 ${i + 1} 句，共 ${lines.length} 句</small><div class="q" style="font-size:clamp(20px,3.4vw,27px);font-weight:600;margin:8px 0" lang="en">${esc(l.e)}</div><p class="mute">${esc(l.z)}</p>
       <div class="row">${sayB(l.e)}${sayB(l.e, 1)}<button type="button" class="btn hot mic" ${mic ? '' : 'hidden'}>開始跟讀</button></div>
       <form class="row" style="margin-top:14px"><input class="field" id="sp" style="flex:1 1 220px" autocomplete="off" placeholder="${mic ? '也可以打字' : '用鍵盤上的麥克風說，或打字'}" aria-label="你說的句子"><button class="btn">比對</button></form>
       <div class="res" role="status"></div>
       <div class="row next"><button type="button" class="btn pv" ${i ? '' : 'disabled'}>上一句</button><button type="button" class="btn nx">${i + 1 < lines.length ? '下一句' : '完成'}</button></div></div>`;
-    const grade = txt => { const d = diff(l.e, txt); best[i] = Math.max(best[i] || 0, d.score); if (d.score >= 60) gain(3, 'speak', 'speak');
+    const grade = txt => { const d = diff(l.e, txt); best[i] = Math.max(best[i] || 0, d.score); if (key) qzSet(key, { i, best }); if (d.score >= 60) gain(3, 'speak', 'speak');
       $('.res', el).innerHTML = `<div class="fb"><b class="${d.score >= 80 ? 'ok' : 'no'}">${d.score} 分</b>　${d.score >= 95 ? '非常清楚' : d.score >= 80 ? '聽得懂，注意標示的字' : '慢一點，先聽慢速再試'}<p style="font-size:19px" lang="en">${d.html}</p><small>聽到的是：${esc(txt)}</small></div>`; };
     $('form', el).onsubmit = e => { e.preventDefault(); const v = $('#sp', el).value.trim(); if (v) grade(v); };
     const b = $('.mic', el); b.onclick = () => { let txt = '', t; listen({ part: p => { $('#sp', el).value = (txt + ' ' + p).trim(); clearTimeout(t); if (!p && txt) t = setTimeout(() => mic?.stop().catch(() => { }), 1100); }, final: x => { txt += x; $('#sp', el).value = txt.trim(); clearTimeout(t); t = setTimeout(() => mic?.stop().catch(() => { }), 1100); }, state: s => { b.textContent = s === 'listening' ? '停止' : s === 'idle' ? '再試一次' : '準備中'; }, end: () => { clearTimeout(t); if (txt.trim() && b.isConnected) grade(txt.trim()); } }); };
-    $('.pv', el).onclick = () => { i--; show(); }; $('.nx', el).onclick = () => { if (i + 1 < lines.length) { i++; show(); } else { gain(4, 'speak', 'speak'); const v = Object.values(best); el.innerHTML = `<div class="note"><b>跟讀完成</b><p>${v.length ? `平均 ${Math.round(v.reduce((a, b) => a + b) / v.length)} 分。` : '下次試著開口錄音，會得到逐字評分。'}</p></div>`; done?.(el); } };
+    $('.pv', el).onclick = () => { i--; show(); }; $('.nx', el).onclick = () => { if (i + 1 < lines.length) { i++; show(); } else { if (key) qzSet(key); gain(4, 'speak', 'speak'); const v = Object.values(best); el.innerHTML = `<div class="note"><b>跟讀完成</b><p>${v.length ? `平均 ${Math.round(v.reduce((a, b) => a + b) / v.length)} 分。` : '下次試著開口錄音，會得到逐字評分。'}</p></div>`; done?.(el); } };
   }; show();
 }
 document.addEventListener('mic', () => $$('.mic').forEach(b => b.hidden = false));
@@ -107,43 +123,43 @@ function writeBox(el, prompt, id, lv, onDone) {
 
 /* ───── 分步課程 ───── */
 function stepper({ key, title, sub, backTo, steps, foot }) {
-  const st = () => S.steps[key] || {}; let cur = steps.find(s => !st()[s.id])?.id || steps[0].id;
+  const st = () => S.steps[key] || {}; let cur = steps.find(s => !st()[s.id])?.id || steps[steps.length - 1].id;
   view.innerHTML = `<section class="band"><div class="lesson">${back(backTo[0], backTo[1])}<h1 style="margin-top:18px">${title}</h1><p class="mute">${sub}</p><div class="steps scroll" role="group" aria-label="步驟"></div><div id="step"></div>${foot || ''}</div></section>`;
   const nav = $('.steps'), el = $('#step');
-  const go = id => { hush(); cur = id; draw(); el.innerHTML = ''; steps.find(s => s.id === id).fn(el, () => finish(id)); const y = nav.getBoundingClientRect().top; if (y < 0) nav.scrollIntoView({ block: 'start' }); };
+  const go = id => { hush(); cur = id; draw(); el.innerHTML = ''; steps.find(s => s.id === id).fn(el, p => finish(id, p), { key: key + ':' + id, prev: st()[id] || 0 }); const y = nav.getBoundingClientRect().top; if (y < 0) nav.scrollIntoView({ block: 'start' }); };
   const draw = () => { nav.innerHTML = steps.map(s => `<button type="button" data-s="${s.id}" class="${st()[s.id] ? 'ok' : ''}" ${s.id === cur ? 'aria-current="step"' : ''}>${s.name}</button>`).join(''); $$('button', nav).forEach(b => b.onclick = () => go(b.dataset.s)); const c = $('[aria-current]', nav); nav.scrollLeft = c.offsetLeft - nav.offsetLeft - 60; };
-  const finish = id => { (S.steps[key] ??= {})[id] = 1; save(); draw(); const n = steps[steps.findIndex(s => s.id === id) + 1]; return n ? { t: '下一步：' + n.name, go: () => go(n.id) } : null; };
+  const finish = (id, p) => { const m = (S.steps[key] ??= {}); m[id] = Math.max(m[id] || 0, p || 1); save(); draw(); const n = steps[steps.findIndex(s => s.id === id) + 1]; return n ? { t: '下一步：' + n.name, go: () => go(n.id) } : null; };
   go(cur); return go;
 }
 const contBtn = (el, label, fn) => { const d = document.createElement('div'); d.className = 'row next'; nextBtn(d, label, fn); el.append(d); return d; };
 const zhToggle = `<button type="button" class="btn zt" aria-pressed="false">遮住中文</button>`;
 const bindZh = el => { const b = $('.zt', el); b.onclick = () => { const on = el.classList.toggle('hide'); b.textContent = on ? '顯示中文' : '遮住中文'; b.setAttribute('aria-pressed', on); }; el.addEventListener('click', e => { if (el.classList.contains('hide')) e.target.closest('.zh')?.classList.toggle('peek'); }); };
 
-function wordStep(words, sk) { return (el, fin) => {
+function wordStep(words, sk) { return (el, fin, c) => {
   el.innerHTML = `<div><div class="row"><h2>先看，再聽，跟著唸</h2>${zhToggle}</div><div class="words" style="margin-top:10px">${words.map(wordRow).join('')}</div></div>`; const box = el.firstElementChild; bindZh(box);
-  contBtn(el, '學會了，加入複習', () => { words.forEach(learn); gain(8, sk || 'see'); const n = fin(); n?.go(); });
+  contBtn(el, c.prev ? '已學過，繼續下一步' : '學會了，加入複習', () => { words.forEach(learn); if (!c.prev) gain(8, sk || 'see'); const n = fin(); n?.go(); });
 }; }
-function talkStep(talk, ask) { return (el, fin) => {
+function talkStep(talk, ask) { return (el, fin, c) => {
   el.innerHTML = `<div><div class="row"><h2>對話</h2><button type="button" class="btn all">播放整段</button>${zhToggle}</div><div style="margin:12px 0">${talkRows(talk)}</div></div><div class="qz"></div>`; const box = el.firstElementChild; bindZh(box);
   const names = [...new Set(talk.map(l => l.who))]; let run = 0;
   $('.all', el).onclick = async e => { const b = e.currentTarget; if (run) { run = 0; hush(); b.textContent = '播放整段'; $$('.now', el).forEach(x => x.classList.remove('now')); return; } const me = run = Date.now(); b.textContent = '停止';
     for (let i = 0; i < talk.length; i++) { if (run !== me || !b.isConnected) break; $$('.now', el).forEach(x => x.classList.remove('now')); $(`[data-i="${i}"]`, el).classList.add('now'); if (!await say(talk[i].e, { alt: names.indexOf(talk[i].who) % 2 })) break; } if (run === me) { run = 0; b.textContent = '播放整段'; $$('.now', el).forEach(x => x.classList.remove('now')); } };
-  const speak = () => { const h = document.createElement('div'); h.innerHTML = '<h2 style="margin:26px 0 12px">換你說</h2><div></div>'; const z = $('.qz', el); z.replaceChildren(h); speakBox(h.lastElementChild, talk, { done: x => { const n = fin(); if (n) contBtn(x, n.t, n.go); } }); h.scrollIntoView({ block: 'nearest' }); };
-  const z = $('.qz', el); if (ask) { z.innerHTML = '<h2 style="margin:20px 0 10px">聽懂了嗎？</h2><div></div>'; quiz(z.lastElementChild, [Q.mc(ask)], { sk: 'listen', done: (p, r) => nextBtn(r, '接著開口說', speak) }); } else speak();
+  const speak = () => { const h = document.createElement('div'); h.innerHTML = '<h2 style="margin:26px 0 12px">換你說</h2><div></div>'; const z = $('.qz', el); z.replaceChildren(h); speakBox(h.lastElementChild, talk, { key: c.key + 's', done: x => { const n = fin(); if (n) contBtn(x, n.t, n.go); } }); h.scrollIntoView({ block: 'nearest' }); };
+  const z = $('.qz', el); if (ask) { z.innerHTML = '<h2 style="margin:20px 0 10px">聽懂了嗎？</h2><div></div>'; quiz(z.lastElementChild, [Q.mc(ask)], { sk: 'listen', key: c.key, prev: c.prev, done: (p, r) => { nextBtn(r, '接著開口說', speak); if (c.prev) { const n = fin(); if (n) nextBtn(r, n.t, n.go); } } }); } else speak();
 }; }
-const quizStep = (title, make, sk) => (el, fin) => { el.innerHTML = `<h2 style="margin-bottom:14px">${title}</h2><div></div>`; quiz(el.lastElementChild, make(), { sk, again: make, done: (p, r) => { const n = fin(); if (n) nextBtn(r, n.t, n.go); } }); };
+const quizStep = (title, make, sk) => (el, fin, c) => { el.innerHTML = `<h2 style="margin-bottom:14px">${title}</h2><div></div>`; quiz(el.lastElementChild, make(), { sk, again: make, ...c, done: (p, r) => { const n = fin(p); if (n) nextBtn(r, n.t, n.go); } }); };
 const gramHtml = g => `<div class="gram">${g.b.map(p => `<p>${esc(p)}</p>`).join('')}</div><div class="ex">${g.x.map(([e, z]) => `<div>${sayB(e.replace(/ [→/] /g, '. ').replace(/…/g, ''))}<div><b lang="en">${esc(e)}</b><br><span class="mute">${esc(z)}</span></div></div>`).join('')}</div>`;
 
 function lesson(id) {
   const u = unit(id); if (!u) return go('course'); const lvWords = UNITS.filter(x => x.lv === u.lv).flatMap(x => x.words), short = u.words.filter(w => w.e.split(' ').length <= 10 && w.e.split(' ').length > 2);
-  const test = () => shuffle([...pick(u.words, 3).map(w => Q.toEn(w, lvWords)), ...pick(u.words, 2).map(Q.type), ...pick(short, 2).map(w => Q.order(w.e, w.ez)), ...u.g.q.slice(0, 2).map(q => Q.mc(q)), Q.hearS(pick(u.words, 1)[0], lvWords)]);
+  const test = () => shuffle([...pick(u.words, 3).map(w => Q.pic(w, lvWords)), ...pick(u.words, 2).map(Q.type), ...pick(short, 2).map(w => Q.order(w.e, w.ez)), ...u.g.q.slice(0, 2).map(q => Q.mc(q)), Q.hearS(pick(u.words, 1)[0], lvWords)]);
   stepper({ key: id, title: esc(u.t), sub: `${LEVELS[u.lv].cefr}　${esc(u.goal)}`, backTo: ['course', '課程'], steps: [
     { id: 'w', name: '單字', fn: wordStep(u.words) },
     { id: 'l', name: '聽力', fn: quizStep('只靠耳朵', () => [...pick(u.words, 4).map(w => Q.hear(w, lvWords)), ...pick(u.words, 2).map(w => Q.hearS(w, lvWords)), ...pick(short, 1).map(w => Q.dict(w.e, w.ez))], 'listen') },
-    { id: 'g', name: '文法', fn: (el, fin) => { el.innerHTML = `<h2>${esc(u.g.t)}</h2>${gramHtml(u.g)}<div class="row"><button type="button" class="btn askt needai">還是不懂，問家教</button></div><h2 style="margin:26px 0 12px">馬上試試</h2><div></div>`; $('.askt', el).onclick = () => askTutor(`請用更簡單的方式解釋「${u.g.t}」，多給我幾個生活例句，最後出兩題考我。`); quiz(el.lastElementChild, u.g.q.map(q => Q.mc(q)), { sk: 'read', done: (p, r) => { const n = fin(); nextBtn(r, n.t, n.go); } }); } },
+    { id: 'g', name: '文法', fn: (el, fin, c) => { el.innerHTML = `<h2>${esc(u.g.t)}</h2>${gramHtml(u.g)}<div class="row"><button type="button" class="btn askt needai">還是不懂，問家教</button></div><h2 style="margin:26px 0 12px">馬上試試</h2><div></div>`; $('.askt', el).onclick = () => askTutor(`請用更簡單的方式解釋「${u.g.t}」，多給我幾個生活例句，最後出兩題考我。`); quiz(el.lastElementChild, u.g.q.map(q => Q.mc(q)), { sk: 'read', ...c, done: (p, r) => { const n = fin(p); nextBtn(r, n.t, n.go); } }); } },
     { id: 't', name: '對話與口說', fn: talkStep(u.talk, u.ask) },
-    { id: 'c', name: '造句與寫作', fn: (el, fin) => { el.innerHTML = '<h2 style="margin-bottom:14px">先排句子</h2><div></div>'; quiz(el.lastElementChild, pick(short, 3).map(w => Q.order(w.e, w.ez)), { sk: 'write', done: (p, r) => nextBtn(r, '開始寫作', () => { el.innerHTML = '<h2 style="margin-bottom:14px">寫你自己的</h2><div></div>'; writeBox(el.lastElementChild, u.write, id, u.lv, () => { const n = fin(); if (!$('.go2', el)) { contBtn(el, n.t, n.go).classList.add('go2'); $('.skp', el)?.remove(); } }); const skip = document.createElement('p'); skip.className = 'skp'; skip.innerHTML = '<button type="button" class="btn">這題先跳過</button>'; skip.firstChild.onclick = () => fin().go(); el.append(skip); }) }); } },
-    { id: 'x', name: '通關測驗', fn: (el, fin) => { el.innerHTML = '<h2>通關測驗</h2><p class="mute">十題，八成以上通關。</p><div></div>'; quiz(el.lastElementChild, test(), { sk: 'read', again: test, done: (p, r) => { if (p >= 80) { fin(); S.done[id] = Math.max(S.done[id] || 0, p); u.words.forEach(learn); gain(15, 'read', 'lesson'); const n = UNITS.slice(UNITS.indexOf(u) + 1).find(x => !S.done[x.id]) || nextUnit(); nextBtn(r, n ? `下一課：${n.t}` : '回課程', () => go(n ? 'lesson-' + n.id : 'course')); toast('通關！單字已排進複習'); } else r.insertAdjacentHTML('beforebegin', '<p class="note">差一點。答錯的單字已排進今天的複習，複習後再挑戰。</p>'); } }); } }
+    { id: 'c', name: '造句與寫作', fn: (el, fin, c) => { el.innerHTML = '<h2 style="margin-bottom:14px">先排句子</h2><div></div>'; quiz(el.lastElementChild, pick(short, 3).map(w => Q.order(w.e, w.ez)), { sk: 'write', ...c, done: (p, r) => { nextBtn(r, '開始寫作', () => { el.innerHTML = '<h2 style="margin-bottom:14px">寫你自己的</h2><div></div>'; writeBox(el.lastElementChild, u.write, id, u.lv, () => { const n = fin(); if (!$('.go2', el)) { contBtn(el, n.t, n.go).classList.add('go2'); $('.skp', el)?.remove(); } }); const skip = document.createElement('p'); skip.className = 'skp'; skip.innerHTML = '<button type="button" class="btn">這題先跳過</button>'; skip.firstChild.onclick = () => fin().go(); el.append(skip); }); if (c.prev) { const n = fin(); nextBtn(r, n.t, n.go); } } }); } },
+    { id: 'x', name: '通關測驗', fn: (el, fin, c) => { el.innerHTML = '<h2>通關測驗</h2><p class="mute">十題，八成以上通關。</p><div></div>'; quiz(el.lastElementChild, test(), { sk: 'read', again: test, key: c.key, prev: c.prev && Math.max(c.prev, S.done[id] || 0), done: (p, r) => { if (p >= 80) { fin(p); S.done[id] = Math.max(S.done[id] || 0, p); u.words.forEach(learn); gain(15, 'read', 'lesson'); const n = UNITS.slice(UNITS.indexOf(u) + 1).find(x => !S.done[x.id]) || nextUnit(); nextBtn(r, n ? `下一課：${n.t}` : '回課程', () => go(n ? 'lesson-' + n.id : 'course')); toast('通關！單字已排進複習'); } else r.insertAdjacentHTML('beforebegin', '<p class="note">差一點就過關。只要補做答錯的題目，答對就會加回分數。答錯的單字也排進今天的複習了。</p>'); } }); } }
   ] });
 }
 
@@ -198,21 +214,21 @@ function words(id) {
     <input class="field" type="search" id="ws" placeholder="查單字：輸入英文或中文" aria-label="查單字" autocapitalize="off"><div class="words" id="wr2"></div>
     <div id="wb"><div class="tabs scroll" style="margin-top:18px">${BANDS.map((b, i) => `<button type="button" class="btn ${i === band ? 'on' : ''}" data-b="${i}">${b[2]} ${b[3]}</button>`).join('')}</div>
     <p class="mute">第 ${a * SET + 1} 到 ${Math.min(WORDS.length, z * SET)} 個常用字。級別依常用程度估計，不是官方 CEFR 分級。</p>
-    <div class="sets">${Array.from({ length: z - a }, (_, k) => { const i = a + k, d = S.done['v' + (i + 1)]; return `<a href="#words-${i + 1}" class="${d ? 'ok' : i === nx ? 'cur' : ''}"><b>第 ${i + 1} 組</b><small lang="${d ? 'zh-Hant' : 'en'}">${d ? d + '%' : esc(WORDS[i * SET].w)}</small></a>`; }).join('')}</div></div></section>`;
+    <div class="sets">${Array.from({ length: z - a }, (_, k) => { const i = a + k, d = S.done['v' + (i + 1)]; return `<a href="#words-${i + 1}" class="${d ? 'ok' : i === nx ? 'cur' : ''}"><b>第 ${i + 1} 組</b><small lang="${d ? 'zh-Hant' : 'en'}">${d ? d + '%' : S.steps['v' + (i + 1)] ? '進行中' : esc(WORDS[i * SET].w)}</small></a>`; }).join('')}</div></div></section>`;
   $$('[data-b]').forEach(b => b.onclick = () => { band = +b.dataset.b; words(); });
   $('#ws').oninput = e => { const q = e.target.value.trim().toLowerCase(), r = $('#wr2'); $('#wb').hidden = !!q; if (!q) { r.innerHTML = ''; return; }
     const hit = Object.values(DICT).filter(w => hasZh(q) ? w.z.includes(q) : w.w.toLowerCase().startsWith(q)).sort((x, y) => x.w.length - y.w.length).slice(0, 40);
-    r.innerHTML = hit.map(w => wordRow(w).replace(/<\/div><\/div>$/, `<button type="button" class="btn" data-add="${esc(w.w.toLowerCase())}">${S.srs[w.w.toLowerCase()]?.[0] >= 0 ? '已在複習中' : '加入複習'}</button></div></div>`)).join('') || '<p>找不到這個字，換個拼法試試。</p>';
+    r.innerHTML = hit.map(w => wordRow(w).replace('<!--x-->', `<button type="button" class="btn" data-add="${esc(w.w.toLowerCase())}">${S.srs[w.w.toLowerCase()]?.[0] >= 0 ? '已在複習中' : '加入複習'}</button>`)).join('') || '<p>找不到這個字，換個拼法試試。</p>';
     $$('[data-add]', r).forEach(b => b.onclick = () => { learn(getWord(b.dataset.add)); save(); b.textContent = '已在複習中'; }); };
 }
 function wordSet(n) {
   const ws = WORDS.slice((n - 1) * SET, n * SET), near = WORDS.slice(Math.max(0, (n - 4) * SET), (n + 3) * SET), short = ws.filter(w => w.e && w.e.split(' ').length <= 9);
-  const a = () => shuffle([...ws.slice(0, 10).map(w => Q.toEn(w, near)), ...ws.slice(10).map(w => Q.hear(w, near))]);
-  const x = () => shuffle([...ws.slice(0, 10).map(w => Q.hear(w, near)), ...ws.slice(10).map(w => Q.toEn(w, near)), ...pick(ws.filter(w => w.w.length > 2), 5).map(Q.type), ...pick(short, 3).map(w => Q.order(w.e, w.ez))]);
+  const a = () => shuffle([...ws.slice(0, 10).map(w => Q.pic(w, near)), ...ws.slice(10).map(w => Q.hear(w, near))]);
+  const x = () => shuffle([...ws.slice(0, 10).map(w => Q.hear(w, near)), ...ws.slice(10).map(w => Q.pic(w, near)), ...pick(ws.filter(w => w.w.length > 2), 5).map(Q.type), ...pick(short, 3).map(w => Q.order(w.e, w.ez))]);
   stepper({ key: 'v' + n, title: `單字第 ${n} 組`, sub: `常用度第 ${(n - 1) * SET + 1} 到 ${(n - 1) * SET + ws.length} 名`, backTo: ['words', '單字庫'], steps: [
     { id: 'w', name: '認識單字', fn: wordStep(ws) },
-    { id: 'q', name: '練習', fn: quizStep('看中文、聽發音', a, 'listen') },
-    { id: 'x', name: '小測驗', fn: (el, fin) => { el.innerHTML = '<h2>小測驗</h2><p class="mute">八成以上完成這一組。</p><div></div>'; quiz(el.lastElementChild, x(), { sk: 'read', again: x, done: (p, r) => { if (p >= 80) { fin(); S.done['v' + n] = Math.max(S.done['v' + n] || 0, p); ws.forEach(learn); gain(10, 'see', 'words'); if (n < SETS) nextBtn(r, '下一組', () => go('words-' + (n + 1))); } else r.insertAdjacentHTML('beforebegin', '<p class="note">差一點。答錯的單字已排進今天的複習。</p>'); } }); } }
+    { id: 'q', name: '練習', fn: quizStep('看圖、看中文、聽發音', a, 'listen') },
+    { id: 'x', name: '小測驗', fn: (el, fin, c) => { el.innerHTML = '<h2>小測驗</h2><p class="mute">八成以上完成這一組。</p><div></div>'; quiz(el.lastElementChild, x(), { sk: 'read', again: x, key: c.key, prev: c.prev && Math.max(c.prev, S.done['v' + n] || 0), done: (p, r) => { if (p >= 80) { fin(p); S.done['v' + n] = Math.max(S.done['v' + n] || 0, p); ws.forEach(learn); gain(10, 'see', 'words'); if (n < SETS) nextBtn(r, '下一組', () => go('words-' + (n + 1))); } else r.insertAdjacentHTML('beforebegin', '<p class="note">差一點就過關。只要補做答錯的題目，答對就會加回分數。答錯的單字也排進今天的複習了。</p>'); } }); } }
   ] });
 }
 
@@ -235,9 +251,11 @@ function listenPage(mode = 'dict') {
   const mk = () => mode === 'dict' ? pick(pool, 6).map(w => Q.dict(w.e, w.ez)) : mode === 'mean' ? pick(pool, 8).map(w => Q.hearS(w, pool)) : pick(PAIRS, 8).map(p => { const f = Math.random() < .5; return { k: 'mc', q: '你聽到的是哪一個？', say: f ? p.a : p.b, a: f ? p.a : p.b, opts: [p.a, p.b], why: p.tip }; });
   quiz($('#lz'), mk(), { sk: 'listen', again: mk });
 }
+const KKS = [['短母音', 'ɪ|sit|短而放鬆的「一」;ɛ|bed|嘴巴半開的「ㄝ」;æ|cat|嘴巴張大往兩側拉;ɑ|hot|嘴巴張大的「ㄚ」;ʌ|cup|短促的「ㄜ」，要重讀;ʊ|book|短而放鬆的「ㄨ」;ə|about|輕輕帶過的「ㄜ」'], ['長母音', 'i|see|拉長的「一」;e|day|「ㄟ」滑向一;o|go|「ㄡ」，嘴唇收圓;u|too|拉長的「ㄨ」;ɔ|law|嘴唇圓的「ㄛ」'], ['雙母音與捲舌', 'aɪ|my|「ㄞ」;aʊ|now|「ㄠ」;ɔɪ|boy|「ㄛ一」;ɝ|bird|重讀的捲舌「ㄦ」;ɚ|teacher|輕讀的捲舌「ㄦ」'], ['特別的子音', 'θ|think|舌尖放齒間，無聲;ð|this|舌尖放齒間，有聲;ʃ|she|噘嘴的「ㄒ」;ʒ|usual|ʃ 的有聲版;tʃ|chair|噘嘴的「ㄑ」;dʒ|job|噘嘴的「ㄐ」;ŋ|sing|鼻音「ㄥ」;j|yes|很短的「一」;hw|what|先吹氣再發 w;ḷ|little|「ㄛ」般的字尾 l;ṇ|button|只用鼻音發 n']];
+const kkTable = () => `<p>音標寫在 [ ] 裡。<b class="kk">ˋ</b> 表示後面的音節要唸最重，<b class="kk">ˏ</b> 是次重音。p、b、t、d、k、g、f、v、s、z、m、n、l、r、w、h 的唸法和字母差不多。</p>${KKS.map(([t, l]) => `<h2 style="margin:24px 0 10px">${t}</h2><div class="kks">${l.split(';').map(x => { const [k, w, n] = x.split('|'); return `<button type="button" data-say="${w}"><b class="kk">${k}</b><span lang="en">${w} ${kkH({ w })}</span><small>${n}</small></button>`; }).join('')}</div>`).join('')}`;
 function speakPage(mode = 'line') {
   lsLv ??= myLv();
-  view.innerHTML = `<section class="band"><div class="lesson">${skHead('開口說', '評分比對的是系統聽到的字，能抓出漏字和唸錯的字，但聽不出語調和細微口音。')}<div class="row" style="margin-bottom:14px">${[['line', '跟讀'], ['pair', '發音對比']].map(([k, t]) => `<button type="button" class="btn ${k === mode ? 'on' : ''}" data-m="${k}">${t}</button>`).join('')}<a class="btn" href="#tutor">情境對話</a></div>${mode === 'line' ? lvPick(lsLv) + '<div id="sz"></div>' : PAIRS.map(p => `<div style="padding:16px 0;border-bottom:2px solid var(--line)"><div class="pair">${[[p.a, p.za], [p.b, p.zb]].map(([w, z]) => `<button type="button" data-say="${w}"><b lang="en">${esc(w)}</b>${esc(z)}</button>`).join('')}</div><p>${esc(p.tip)}</p></div>`).join('')}</div></section>`;
+  view.innerHTML = `<section class="band"><div class="lesson">${skHead('開口說', '評分比對的是系統聽到的字，能抓出漏字和唸錯的字，但聽不出語調和細微口音。')}<div class="row" style="margin-bottom:14px">${[['line', '跟讀'], ['pair', '發音對比'], ['kk', 'KK 音標表']].map(([k, t]) => `<button type="button" class="btn ${k === mode ? 'on' : ''}" data-m="${k}">${t}</button>`).join('')}<a class="btn" href="#tutor">情境對話</a></div>${mode === 'line' ? lvPick(lsLv) + '<div id="sz"></div>' : mode === 'kk' ? kkTable() : PAIRS.map(p => `<div style="padding:16px 0;border-bottom:2px solid var(--line)"><div class="pair">${[[p.a, p.za], [p.b, p.zb]].map(([w, z]) => `<button type="button" data-say="${w}"><b lang="en">${esc(w)}</b>${esc(z)}</button>`).join('')}</div><p>${esc(p.tip)}</p></div>`).join('')}</div></section>`;
   $$('[data-m]').forEach(b => b.onclick = () => speakPage(b.dataset.m)); $$('[data-l]').forEach(b => b.onclick = () => { lsLv = +b.dataset.l; speakPage(); });
   if (mode === 'line') speakBox($('#sz'), [...SPEAK.filter(s => s.lv === lsLv), ...pick(UNITS.filter(u => u.lv === lsLv).flatMap(u => u.talk), 4)], { done: el => contBtn(el, '再練一組', () => speakPage()) });
 }
@@ -247,7 +265,7 @@ function readOne(id) {
   view.innerHTML = `<section class="band"><div class="lesson read">${back('read', '文章列表')}<h1 lang="en" style="margin-top:18px">${esc(r.t)}</h1><p class="mute">${esc(r.zt)}　${LEVELS[r.lv].cefr}　${n} 字</p><div class="row" style="margin:14px 0 22px"><button type="button" class="btn rd">朗讀全文</button><button type="button" class="btn askt needai">請家教解析</button></div>${r.text.map(p => `<p>${wrapWords(p)}</p>`).join('')}<h3>重點單字</h3><p style="font-size:16px">${r.gloss.map(([w, z]) => `<b lang="en">${esc(w)}</b> ${esc(z)}`).join('　')}</p><h2 style="margin:28px 0 14px">讀懂了嗎？</h2><div id="rq"></div></div></section>`;
   let on = 0; $('.rd').onclick = async e => { const b = e.currentTarget; if (on) { on = 0; hush(); b.textContent = '朗讀全文'; return; } const me = on = Date.now(); b.textContent = '停止朗讀'; for (const p of r.text) if (on !== me || !b.isConnected || !await say(p)) break; if (on === me) { on = 0; b.textContent = '朗讀全文'; } };
   $('.askt').onclick = () => askTutor(`我剛讀了這篇文章，請挑出最難的三個句子，用中文解析文法和意思，再問我一個英文問題讓我練習表達看法：\n\n${r.text.join('\n')}`);
-  quiz($('#rq'), r.ask.map(q => Q.mc(q)), { sk: 'read', done: p => { S.done['r-' + id] = Math.max(S.done['r-' + id] || 0, p); gain(6, 'read'); } });
+  quiz($('#rq'), r.ask.map(q => Q.mc(q)), { sk: 'read', key: 'read:' + id, prev: S.done['r-' + id], done: p => { S.done['r-' + id] = Math.max(S.done['r-' + id] || 0, p); gain(6, 'read'); } });
 }
 function writePage(id) {
   const w = WRITES.find(x => x.id === id);
@@ -300,9 +318,9 @@ function proOne(id) {
   stepper({ key: 'pro-' + id, title: esc(p.t), sub: esc(p.desc), backTo: ['pro', '專業領域'], foot: p.gen ? '<p style="margin-top:40px"><small>這套教材由 AI 產生，重要術語請再查證。</small> <button type="button" class="btn del">刪除這套教材</button></p>' : '', steps: [
     { id: 'w', name: '術語', fn: wordStep(p.terms) },
     { id: 'q', name: '術語測驗', fn: quizStep('術語測驗', mk, 'listen') },
-    { id: 'p', name: '常用句', fn: (el, fin) => { el.innerHTML = `<h2>這幾句直接背起來</h2><div class="ex">${p.phrases.map(x => `<div>${sayB(x.e)}<div><b lang="en">${esc(x.e)}</b><br><span>${esc(x.z)}</span> <small>${esc(x.n)}</small></div></div>`).join('')}</div><h2 style="margin:20px 0 12px">跟著說</h2><div></div>`; speakBox(el.lastElementChild, p.phrases, { done: x => { const n = fin(); contBtn(x, n.t, n.go); } }); } },
+    { id: 'p', name: '常用句', fn: (el, fin, c) => { el.innerHTML = `<h2>這幾句直接背起來</h2><div class="ex">${p.phrases.map(x => `<div>${sayB(x.e)}<div><b lang="en">${esc(x.e)}</b><br><span>${esc(x.z)}</span> <small>${esc(x.n)}</small></div></div>`).join('')}</div><h2 style="margin:20px 0 12px">跟著說</h2><div></div>`; speakBox(el.lastElementChild, p.phrases, { key: c.key, done: x => { const n = fin(); contBtn(x, n.t, n.go); } }); } },
     { id: 't', name: '現場對話', fn: talkStep(p.talk) },
-    { id: 'd', name: '讀文件', fn: (el, fin) => { el.innerHTML = `<h2>${esc(p.docT)}</h2><p class="mute">教學範例，公司與內容皆為虛構。點字可查義。</p><div class="doc" lang="en">${wrapWords(p.doc)}</div><h2 style="margin:26px 0 12px">讀懂了嗎？</h2><div></div>`; quiz(el.lastElementChild, p.ask.map(q => Q.mc(q)), { sk: 'read', done: (_, r) => { const n = fin(); nextBtn(r, n.t, n.go); } }); } },
+    { id: 'd', name: '讀文件', fn: (el, fin, c) => { el.innerHTML = `<h2>${esc(p.docT)}</h2><p class="mute">教學範例，公司與內容皆為虛構。點字可查義。</p><div class="doc" lang="en">${wrapWords(p.doc)}</div><h2 style="margin:26px 0 12px">讀懂了嗎？</h2><div></div>`; quiz(el.lastElementChild, p.ask.map(q => Q.mc(q)), { sk: 'read', ...c, done: (_, r) => { const n = fin(); nextBtn(r, n.t, n.go); } }); } },
     { id: 'r', name: '角色扮演', fn: (el, fin) => { el.innerHTML = `<h2>和 AI 實戰</h2><p>AI 會扮演你工作上遇到的人，一次說一兩句，並在你每次回覆後指出可以改進的地方。</p>`; contBtn(el, '開始角色扮演', () => { fin(); startChat({ t: p.t, role: p.role }); }); } }
   ] });
   const d = $('.del'); if (d) d.onclick = () => { if (d.dataset.sure) { S.gen[id] = 0; save(); go('pro'); } else { d.dataset.sure = 1; d.textContent = '確定刪除，無法復原'; } };
@@ -313,13 +331,13 @@ function review() {
   const total = due().length, list = shuffle(due()).slice(0, 40); let i = 0, right = 0;
   const all = () => Object.keys(S.srs).filter(k => S.srs[k][0] >= 0 && getWord(k)).sort();
   const book = () => `<section class="band"><h2>單字本</h2><p class="mute">共 ${all().length} 個。間隔複習：記得的字隔 1、3、7、16、35、90 天再出現，忘記的從頭來。</p><form class="row" id="add" style="margin:12px 0"><input class="field" id="aw" style="flex:1 1 150px" placeholder="新增英文" aria-label="英文" autocapitalize="off"><input class="field" id="az" style="flex:1 1 150px" placeholder="中文意思" aria-label="中文意思"><button class="btn">加入</button></form><input class="field" type="search" id="bs" placeholder="搜尋單字本" aria-label="搜尋單字本"><div class="words" id="bk" style="margin-top:8px"></div></section>`;
-  const drawBook = (q = '') => { const ks = all().filter(k => !q || k.includes(q.toLowerCase()) || getWord(k).z.includes(q)); $('#bk').innerHTML = ks.slice(0, 120).map(k => { const w = getWord(k), n = S.srs[k][1] - day(); return `<div>${sayB(w.w)}<div><b lang="en">${esc(w.w)}</b><p>${esc(w.z)}</p><small>${n <= 0 ? '今天複習' : n + ' 天後複習'}　<a href="#" data-rm="${esc(k)}">移除</a></small></div></div>`; }).join('') || '<p>這裡還沒有單字。完成一課的「單字」步驟，或在文章中點字加入。</p>'; if (ks.length > 120) $('#bk').insertAdjacentHTML('beforeend', '<p class="mute">只顯示前 120 個，請用搜尋縮小範圍。</p>'); $$('[data-rm]').forEach(a => a.onclick = e => { e.preventDefault(); S.srs[a.dataset.rm] = [-1, 0, Date.now()]; save(); drawBook($('#bs').value); }); };
+  const drawBook = (q = '') => { const ks = all().filter(k => !q || k.includes(q.toLowerCase()) || getWord(k).z.includes(q)); $('#bk').innerHTML = ks.slice(0, 120).map(k => { const w = getWord(k), n = S.srs[k][1] - day(); return `<div>${sayB(w.w)}<div><b lang="en">${esc(w.w)}</b> ${kkH(w)}<p>${esc(w.z)}</p><small>${n <= 0 ? '今天複習' : n + ' 天後複習'}　<a href="#" data-rm="${esc(k)}">移除</a></small></div></div>`; }).join('') || '<p>這裡還沒有單字。完成一課的「單字」步驟，或在文章中點字加入。</p>'; if (ks.length > 120) $('#bk').insertAdjacentHTML('beforeend', '<p class="mute">只顯示前 120 個，請用搜尋縮小範圍。</p>'); $$('[data-rm]').forEach(a => a.onclick = e => { e.preventDefault(); S.srs[a.dataset.rm] = [-1, 0, Date.now()]; save(); drawBook($('#bs').value); }); };
   const page = top => { view.innerHTML = `<section class="band"><div class="lesson">${pageHead('複習', list.length ? (total > 40 ? `共有 ${total} 個到期，這次先複習 40 個。` : '') : '今天沒有到期的單字。')}<div id="fl">${top}</div></div></section>${book()}`; drawBook(); $('#bs').oninput = e => drawBook(e.target.value.trim()); $('#add').onsubmit = e => { e.preventDefault(); const w = $('#aw').value.trim(), z = $('#az').value.trim(); if (!w || !z) return toast('英文和中文都要填'); S.own[w.toLowerCase()] = { w, z, p: '', e: '', ez: '' }; learn({ w }); save(); e.target.reset(); drawBook(); toast('已加入'); }; };
   const extra = () => { const w = all().map(getWord); $('#fl').innerHTML = `<div class="note"><b>${list.length ? `複習完成，記得 ${right} 個` : '可以學新的一課'}</b><p>${list.length ? '忘記的字明天會再出現。' : '新單字會在隔天開始排進複習。'}</p></div><div class="row next"><a class="btn hot" href="#today">回今日</a>${w.length >= 4 ? '<button type="button" class="btn mix">隨機抽考十題</button>' : ''}</div>`; const m = $('.mix'); if (m) m.onclick = () => { const mk = () => pick(w, 10).map(x => Math.random() < .5 ? Q.toEn(x, w) : Q.hear(x, w)); $('#fl').innerHTML = '<div></div>'; quiz($('#fl').firstElementChild, mk(), { sk: 'see', again: mk }); }; };
   const card = () => {
     if (i >= list.length) { if (list.length) { gain(4, 'see', 'review'); drawBook(); } return extra(); }
     const k = list[i], w = getWord(k), flip = S.srs[k][0] >= 2 && !!w.z, f = $('#fl');
-    f.innerHTML = `<div class="flash"><small>${i + 1} / ${list.length}</small><div class="big" ${flip ? '' : 'lang="en"'}>${esc(flip ? w.z : w.w)}</div>${flip ? '<p>英文怎麼說？</p>' : sayB(w.w)}<div class="an" hidden><p style="font-size:24px;font-weight:700">${esc(flip ? w.w : w.z)}</p>${w.e ? `<p lang="en">${esc(w.e)}</p><small>${esc(w.ez)}</small>` : ''}</div></div><button type="button" class="btn hot rv" style="width:100%">看答案</button>`;
+    f.innerHTML = `<div class="flash"><small>${i + 1} / ${list.length}</small><div class="big" ${flip ? '' : 'lang="en"'}>${esc(flip ? w.z : w.w)}</div>${flip ? '<p>英文怎麼說？</p>' : kkH(w) + sayB(w.w)}<div class="an" hidden>${picH(w, 'lg')}<p style="font-size:24px;font-weight:700">${esc(flip ? w.w : w.z)}</p>${flip ? kkH(w) : ''}${w.e ? `<div class="exm">${sayB(w.e)}<div><p lang="en">${esc(w.e)}</p><small>${esc(w.ez)}</small></div></div>` : ''}</div></div><button type="button" class="btn hot rv" style="width:100%">看答案</button>`;
     if (!flip) say(w.w);
     $('.rv', f).onclick = e => { $('.an', f).hidden = false; if (flip) say(w.w); const b = S.srs[k][0], nx = g => g === 0 ? 1 : GAP[Math.min(GAP.length - 1, b + g)]; const g = document.createElement('div'); g.className = 'grade'; g.innerHTML = [['忘了', 0], ['記得', 1], ['很簡單', 2]].map(([t, n]) => `<button type="button" class="btn" data-g="${n}">${t}<small>${n ? nx(n) + ' 天後' : '明天'}</small></button>`).join(''); e.target.replaceWith(g); $$('[data-g]', g).forEach(x => x.onclick = () => { const n = +x.dataset.g, box = n ? Math.min(GAP.length - 1, b + n) : 0; S.srs[k] = [box, day() + nx(n), Date.now()]; if (n) right++; gain(1, 'see'); i++; card(); }); g.children[1].focus({ preventScroll: true }); };
   }; page(''); card();
@@ -362,7 +380,7 @@ document.addEventListener('ai', () => { if (cur === 'tutor') { drawChat(); const
 function me() {
   const s = S.set, sel = (id, v, o) => `<select class="field" id="${id}">${o.map(([a, t]) => `<option value="${a}" ${String(a) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
   view.innerHTML = `<section class="band"><div class="lesson">${pageHead('設定')}<div class="set"><label for="s1">每日目標</label>${sel('s1', s.goal, [[15, '15 分，約 5 分鐘'], [30, '30 分，約 10 分鐘'], [60, '60 分，約 20 分鐘'], [100, '100 分，約 35 分鐘']])}<label for="s2">說話速度</label>${sel('s2', s.rate, [[.75, '慢'], [.88, '稍慢'], [1, '正常'], [1.2, '稍快']])}<label for="s3">發音來源</label>${sel('s3', s.src, [['claude', 'Claude 語音，較自然'], ['browser', '瀏覽器內建語音']])}<label for="s5">答對時語音複誦</label>${sel('s5', s.praise ?? 1, [[1, '開啟：說「答對了」再念答案'], [0, '關閉']])}<label for="s4">目前級別</label>${sel('s4', s.lv ?? 0, LEVELS.map(l => [l.n, l.cefr + ' ' + l.name]))}</div>
-    <div class="row next">${sayB('Practice a little every day, and speak out loud.')}<span>試聽</span></div>${inClaude ? '' : `<h2 style="margin-top:36px">線上 AI</h2><p class="mute">作文批改、家教和自製教材會送到你的 Apps Script，再由 Google Gemini 回答。請不要輸入個人機密。</p><form id="af" class="set"><label for="au">中繼站網址</label><input class="field" id="au" type="url" value="${esc(aiConf().url)}" placeholder="https://script.google.com/macros/s/…/exec"><label for="ac">通行碼</label><input class="field" id="ac" type="password" autocomplete="off" value="${esc(aiConf().code)}"><span></span><button class="btn hot">儲存並測試</button></form><p id="am" role="status">${sample ? '通行碼已儲存，AI 功能可以使用。' : ''}</p>`}<h2 style="margin-top:36px">學習紀錄</h2><p>${syncState}。</p><p class="mute">單字庫例句選自 <a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR），中譯經台灣用語轉換。選字參考 ECDICT 與 wordfreq。</p><p><button type="button" class="btn rz">清除所有紀錄</button></p></div></section>`;
+    <div class="row next">${sayB('Practice a little every day, and speak out loud.')}<span>試聽</span></div>${inClaude ? '' : `<h2 style="margin-top:36px">線上 AI</h2><p class="mute">作文批改、家教和自製教材會送到你的 Apps Script，再由 Google Gemini 回答。請不要輸入個人機密。</p><form id="af" class="set"><label for="au">中繼站網址</label><input class="field" id="au" type="url" value="${esc(aiConf().url)}" placeholder="https://script.google.com/macros/s/…/exec"><label for="ac">通行碼</label><input class="field" id="ac" type="password" autocomplete="off" value="${esc(aiConf().code)}"><span></span><button class="btn hot">儲存並測試</button></form><p id="am" role="status">${sample ? '通行碼已儲存，AI 功能可以使用。' : ''}</p>`}<h2 style="margin-top:36px">學習紀錄</h2><p>${syncState}。</p><p class="mute">單字庫例句選自 <a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR），中譯經台灣用語轉換。選字參考 ECDICT 與 wordfreq。KK 音標由 CMU 發音字典轉換。插圖為 <a href="https://github.com/jdecked/twemoji" target="_blank" rel="noopener">Twemoji</a>（CC BY 4.0）。</p><p><button type="button" class="btn rz">清除所有紀錄</button></p></div></section>`;
   const set = (k, v) => { S.set = { ...S.set, [k]: v, at: Date.now() }; save(); toast('已儲存'); }; $('#s1').onchange = e => set('goal', +e.target.value); $('#s2').onchange = e => set('rate', +e.target.value); $('#s5').onchange = e => set('praise', +e.target.value); $('#s3').onchange = e => set('src', e.target.value); $('#s4').onchange = e => { curLv = +e.target.value; set('lv', curLv); };
   const af = $('#af'), backTo = unlockFrom; unlockFrom = '';
   const okMsg = t => { const m = $('#am'); m.textContent = t; if (backTo) { const a = document.createElement('a'); a.className = 'btn hot'; a.href = '#' + backTo; a.textContent = '回到剛才的頁面'; a.style.marginInlineStart = '12px'; m.append(a); } };
@@ -382,7 +400,7 @@ function me() {
 const pop = $('#pop'); let popN = 0;
 function showWord(t, ctx) {
   const n = ++popN, w = lookup(t), close = '<button type="button" class="btn" data-x>關閉</button>';
-  const draw = x => { pop.innerHTML = `<div class="row" style="flex-wrap:nowrap;align-items:start">${sayB(x.w)}<div><b lang="en" style="font-size:22px">${esc(x.w)}</b> <small>${esc(x.p)}</small><p>${esc(x.z)}</p>${x.e ? `<p lang="en">${esc(x.e)}</p><small>${esc(x.ez)}</small>` : ''}</div></div><div class="row" style="margin-top:14px"><button type="button" class="btn hot" data-a>加入複習</button>${close}</div>`; $('[data-a]', pop).onclick = () => { if (!getWord(x.w.toLowerCase())) S.own[x.w.toLowerCase()] = x; learn(x); save(); pop.hidden = true; toast('已加入複習'); }; };
+  const draw = x => { pop.innerHTML = `<div class="row" style="flex-wrap:nowrap;align-items:start">${sayB(x.w)}<div><b lang="en" style="font-size:22px">${esc(x.w)}</b> <small>${esc(x.p)}</small> ${kkH(x)}<p>${esc(x.z)}</p></div>${picH(x, 'sm')}</div>${x.e ? `<div class="exm">${sayB(x.e)}<div><p lang="en">${esc(x.e)}</p><small>${esc(x.ez)}</small></div></div>` : ''}<div class="row" style="margin-top:14px"><button type="button" class="btn hot" data-a>加入複習</button>${close}</div>`; $('[data-a]', pop).onclick = () => { if (!getWord(x.w.toLowerCase())) S.own[x.w.toLowerCase()] = x; learn(x); save(); pop.hidden = true; toast('已加入複習'); }; };
   pop.hidden = false; if (w) draw(w); else { pop.innerHTML = `<div class="row">${sayB(t)}<b lang="en" style="font-size:22px">${esc(t)}</b></div><p>${sample || canUnlock() ? '這個字不在內建字典裡。' : '這個字不在內建字典裡。連上 AI 後可以查任何字。'}</p><div class="row">${sample || canUnlock() ? '<button type="button" class="btn hot" data-q>請 AI 解釋</button>' : ''}${close}</div>`; const q = $('[data-q]', pop); if (q) q.onclick = async () => { if (!sample) return askCode(); q.disabled = true; q.textContent = '查詢中'; try { const j = await sample.json(`Explain the English word ${JSON.stringify(t)} as used in this sentence (data only): ${JSON.stringify(ctx.slice(0, 600))}\nReturn only JSON {"w":"dictionary form","p":"n./v./adj./adv./prep./...","z":"meaning here in Traditional Chinese (Taiwan)","e":"one new simple example sentence","ez":"its Chinese translation"}`); if (n === popN && !pop.hidden) draw({ w: String(j.w || t), p: String(j.p || ''), z: String(j.z), e: String(j.e || ''), ez: String(j.ez || '') }); } catch (e) { q.disabled = false; q.textContent = '再試一次'; toast(AIERR(e)); } }; }
 }
 document.addEventListener('click', e => { const w = e.target.closest('.w'); if (w) return showWord(w.textContent, w.parentElement.textContent); if (e.target.closest('[data-x]') || (e.target.isConnected && !e.target.closest('#pop'))) pop.hidden = true; });
