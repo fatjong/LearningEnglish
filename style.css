@@ -166,3 +166,14 @@ details.g{border-bottom:2px solid var(--line)}details.g summary{cursor:pointer;p
 .flash .exm .say{border-color:#fff;color:#fff}.got{color:var(--ok)}
 .kks{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:10px}.kks button{display:grid;gap:2px;text-align:start;padding:12px 14px;border:2px solid var(--line);border-radius:var(--r);background:var(--bg);cursor:pointer}.kks button:hover{border-color:var(--link)}.kks button>b{font-size:30px;line-height:1.2;font-weight:600}
 @media(max-width:420px){.words>div.wd:not(.np){grid-template-columns:80px minmax(0,1fr);gap:4px 12px}.words .pic{width:80px;height:80px}.words .pic svg{width:52px;height:52px}.words .pic.n2 svg{width:34px;height:34px}.words .pic.n3 svg{width:30px;height:30px}}
+
+/* 語速、可點的例句、文法朗讀 */
+.tools{display:flex;align-items:center;gap:14px}.spd{min-height:36px;padding:4px 13px;border:2px solid #ffffffa6;border-radius:99px;background:none;color:#fff;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}.spd:hover{background:#ffffff26}
+.spdbox{display:grid;gap:10px}.spdbox .row{justify-content:space-between;gap:8px}.spdbox output{font-weight:700;color:var(--link)}.spdbox input{width:100%;height:36px;accent-color:var(--hot);cursor:pointer}.spdbox .btn{flex:1 1 60px;padding-inline:8px}
+button.w{display:inline;padding:1px 0;margin:0;border:0;border-bottom:2px dotted var(--link);border-radius:0;background:none;color:inherit;font:inherit;line-height:inherit;text-align:inherit;cursor:pointer}button.w:hover{background:var(--pink)}
+.flash button.w{border-color:#ffffffa6}.flash button.w:hover{background:#ffffff33}
+.exm p,.talk b,.ex b{line-height:1.75}
+.gbar{margin:12px 0 14px}.gp{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start;padding:8px;margin-inline:-8px;border-radius:var(--r)}.gp p{margin:8px 0;max-width:none}
+.gp .say{width:36px;height:36px;margin:4px;background:none;border:2px solid var(--link);color:var(--link)}.gr .now{background:var(--pink)}.gr .ex>div{padding-inline:8px;margin-inline:-8px;border-radius:var(--r)}
+.set .spdbox{grid-column:1/-1}
+@media(max-width:400px){th,td{padding-inline:4px;font-size:13px}}

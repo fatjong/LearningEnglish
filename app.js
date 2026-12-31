@@ -3,9 +3,22 @@ const view = $('#view'), unit = id => UNITS.find(u => u.id === id), pro = id => 
 const pageHead = (t, sub, extra = '') => `<div class="head"><div><h1>${t}</h1>${sub ? `<p class="mute">${sub}</p>` : ''}</div>${extra}</div>`;
 const back = (h, t) => `<a href="#${h}" class="btn">← ${t}</a>`;
 const okTag = w => S.ok[w.w.toLowerCase()] ? '<small class="got">✓ 答對過</small>' : '';
-const wordRow = w => `<div class="wd ${media(w).pic ? '' : 'np'}">${picH(w)}<div><div class="row hd">${sayB(w.w)}<div><b lang="en">${esc(w.w)}</b> <small>${esc(w.p)}</small> ${okTag(w)}<br>${kkH(w)}</div></div><p class="zh">${esc(w.z)}</p>${w.e ? `<div class="exm">${sayB(w.e)}<div><p lang="en">${esc(w.e)}</p><p class="mute zh">${esc(w.ez)}</p></div></div>` : ''}<!--x--></div></div>`;
-const talkRows = t => `<div class="talk">${t.map((l, i) => `<div data-i="${i}">${sayB(l.e)}<div lang="en"><small>${esc(l.who)}</small><b>${esc(l.e)}</b><small class="zh" lang="zh-Hant">${esc(l.z)}</small></div></div>`).join('')}</div>`;
-const wrapWords = s => s.split(/([A-Za-z][A-Za-z'’-]*)/).map((p, i) => i % 2 ? `<span class="w" lang="en">${esc(p)}</span>` : esc(p)).join('');
+const wordRow = w => `<div class="wd ${media(w).pic ? '' : 'np'}">${picH(w)}<div><div class="row hd">${sayB(w.w)}<div><b lang="en">${esc(w.w)}</b> <small>${esc(w.p)}</small> ${okTag(w)}<br>${kkH(w)}</div></div><p class="zh">${esc(w.z)}</p>${w.e ? `<div class="exm">${sayB(w.e)}<div><p lang="en">${tapWords(w.e)}</p><p class="mute zh">${esc(w.ez)}</p></div></div>` : ''}<!--x--></div></div>`;
+const talkRows = t => `<div class="talk">${t.map((l, i) => `<div data-i="${i}">${sayB(l.e)}<div lang="en"><small>${esc(l.who)}</small><b>${tapWords(l.e)}</b><small class="zh" lang="zh-Hant">${esc(l.z)}</small></div></div>`).join('')}</div>`;
+const wrapWords = s => s.split(/([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]*)/).map((p, i) => i % 2 ? `<span class="w" lang="en">${esc(p)}</span>` : esc(p)).join('');
+
+// 例句：每個英文字都是按鈕，點了看中文
+const tapWords = s => String(s ?? '').split(/([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]*)/).map((p, i) => i % 2 ? `<button type="button" class="w" lang="en">${esc(p)}</button>` : esc(p)).join('');
+
+/* ───── 朗讀速度 ───── */
+const SPD = [[.5, '很慢'], [.65, '慢'], [.8, '適中'], [1, '正常']];
+const spdLabel = () => { const b = $('#spd'); if (b) b.textContent = '語速 ' + String(+speed().toFixed(2)); };
+const spdHtml = () => `<div class="spdbox"><div class="row"><b>朗讀速度</b><output>${+speed().toFixed(2)} 倍</output></div><input type="range" min="0.4" max="1.3" step="0.05" value="${speed()}" aria-label="朗讀速度"><div class="row">${SPD.map(([v, t]) => `<button type="button" class="btn" data-v="${v}">${t}</button>`).join('')}</div></div>`;
+function bindSpd(el) {
+  const r = $('.spdbox input', el), o = $('.spdbox output', el), mark = () => $$('[data-v]', el).forEach(b => b.classList.toggle('on', +b.dataset.v === +r.value));
+  const set = (v, play) => { r.value = v; o.textContent = +v + ' 倍'; mark(); S.set = { ...S.set, spd: +v, at: Date.now() }; save(); spdLabel(); if (play) say('I drink a cup of tea every morning.'); };
+  r.oninput = () => { o.textContent = +r.value + ' 倍'; mark(); }; r.onchange = () => set(r.value, true); $$('[data-v]', el).forEach(b => b.onclick = () => set(b.dataset.v, true)); mark();
+}
 
 /* ───── 測驗引擎 ───── */
 const segs = w => w.z.split(/[、；（）]/).filter(Boolean), clash = (a, b) => { const B = segs(b); return segs(a).some(t => B.includes(t)); };
@@ -55,7 +68,7 @@ function quiz(el, items, { sk = 'read', done, again, key, prev }) {
   };
   const mark = (right, ans) => {
     const it = items[i]; if (right) { ok++; if (it.w) { const k = it.w.w.toLowerCase(); S.ok[k] = (S.ok[k] || 0) + 1; save(); } praise(spoken(it)); } else { bad.push(it); if (it.w) { lapse(it.w); save(); } }
-    $('.res', el).innerHTML = `<div class="fb" role="status"><b class="${right ? 'ok' : 'no'}">${right ? '答對了' : '再記一次'}</b>${!right && ans ? `<p lang="en">${ans}</p>` : ''}${it.w ? `<div class="row hd" style="margin-top:10px">${it.pic ? '' : picH(it.w, 'sm')}${sayB(it.w.w)}<div><b lang="en">${esc(it.w.w)}</b> ${kkH(it.w)}<br>${esc(it.w.z)}</div></div>${it.w.e ? `<div class="exm">${sayB(it.w.e)}<div><p lang="en">${esc(it.w.e)}</p><p class="mute">${esc(it.w.ez)}</p></div></div>` : ''}` : it.why ? `<p>${esc(it.why)}</p>` : ''}</div><button type="button" class="btn hot next">${i + 1 < items.length ? '下一題' : '看結果'}</button>`;
+    $('.res', el).innerHTML = `<div class="fb" role="status"><b class="${right ? 'ok' : 'no'}">${right ? '答對了' : '再記一次'}</b>${!right && ans ? `<p lang="en">${ans}</p>` : ''}${it.w ? `<div class="row hd" style="margin-top:10px">${it.pic ? '' : picH(it.w, 'sm')}${sayB(it.w.w)}<div><b lang="en">${esc(it.w.w)}</b> ${kkH(it.w)}<br>${esc(it.w.z)}</div></div>${it.w.e ? `<div class="exm">${sayB(it.w.e)}<div><p lang="en">${tapWords(it.w.e)}</p><p class="mute">${esc(it.w.ez)}</p></div></div>` : ''}` : it.why ? `<p>${esc(it.why)}</p>` : ''}</div><button type="button" class="btn hot next">${i + 1 < items.length ? '下一題' : '看結果'}</button>`;
     keep(i + 1);
     const n = $('.next', el); n.onclick = () => { hush(); i++; show(); }; n.focus({ preventScroll: true }); n.scrollIntoView({ block: 'nearest' });
   };
@@ -85,7 +98,7 @@ function speakBox(el, lines, { done, key } = {}) {
   let { i = 0, best = {} } = key && qzGet(key) || {}; if (i >= lines.length) i = 0;
   const show = () => {
     const l = lines[i]; if (key) qzSet(key, { i, best });
-    el.innerHTML = `<div class="panel"><small>第 ${i + 1} 句，共 ${lines.length} 句</small><div class="q" style="font-size:clamp(20px,3.4vw,27px);font-weight:600;margin:8px 0" lang="en">${esc(l.e)}</div><p class="mute">${esc(l.z)}</p>
+    el.innerHTML = `<div class="panel"><small>第 ${i + 1} 句，共 ${lines.length} 句</small><div class="q" style="font-size:clamp(20px,3.4vw,27px);font-weight:600;margin:8px 0" lang="en">${tapWords(l.e)}</div><p class="mute">${esc(l.z)}</p>
       <div class="row">${sayB(l.e)}${sayB(l.e, 1)}<button type="button" class="btn hot mic" ${mic ? '' : 'hidden'}>開始跟讀</button></div>
       <form class="row" style="margin-top:14px"><input class="field" id="sp" style="flex:1 1 220px" autocomplete="off" placeholder="${mic ? '也可以打字' : '用鍵盤上的麥克風說，或打字'}" aria-label="你說的句子"><button class="btn">比對</button></form>
       <div class="res" role="status"></div>
@@ -148,7 +161,20 @@ function talkStep(talk, ask) { return (el, fin, c) => {
   const z = $('.qz', el); if (ask) { z.innerHTML = '<h2 style="margin:20px 0 10px">聽懂了嗎？</h2><div></div>'; quiz(z.lastElementChild, [Q.mc(ask)], { sk: 'listen', key: c.key, prev: c.prev, done: (p, r) => { nextBtn(r, '接著開口說', speak); if (c.prev) { const n = fin(); if (n) nextBtn(r, n.t, n.go); } } }); } else speak();
 }; }
 const quizStep = (title, make, sk) => (el, fin, c) => { el.innerHTML = `<h2 style="margin-bottom:14px">${title}</h2><div></div>`; quiz(el.lastElementChild, make(), { sk, again: make, ...c, done: (p, r) => { const n = fin(p); if (n) nextBtn(r, n.t, n.go); } }); };
-const gramHtml = g => `<div class="gram">${g.b.map(p => `<p>${esc(p)}</p>`).join('')}</div><div class="ex">${g.x.map(([e, z]) => `<div>${sayB(e.replace(/ [→/] /g, '. ').replace(/…/g, ''))}<div><b lang="en">${esc(e)}</b><br><span class="mute">${esc(z)}</span></div></div>`).join('')}</div>`;
+const gramHtml = g => `<div class="gr"><div class="row gbar"><button type="button" class="btn hot" data-gall>朗讀整段文法</button><small>中文和英文都會念，念到哪裡就標到哪裡</small></div><div class="gram">${g.b.map(p => `<div class="gp" data-mix="${esc(p)}">${`<button type="button" class="say" data-gp aria-label="朗讀這一段">${ICON}</button>`}<p>${esc(p)}</p></div>`).join('')}</div><div class="ex">${g.x.map(([e, z]) => `<div data-mix="${esc(e + '。' + z)}">${sayB(e.replace(/ [→/] /g, '. ').replace(/…/g, ''))}<div><b lang="en">${tapWords(e)}</b><br><span class="mute">${esc(z)}</span></div></div>`).join('')}</div></div>`;
+// 文法朗讀：整段或單段，邊念邊標示
+let gRun = 0;
+async function readGram(box, list) {
+  const all = $('[data-gall]', box), clear = () => $$('.gr .now').forEach(x => x.classList.remove('now')), idle = () => $$('[data-gall]').forEach(b => b.textContent = '朗讀整段文法');
+  const me = gRun = Date.now() + Math.random(); idle(); all.textContent = '停止朗讀';
+  for (const p of list) { if (gRun !== me || !p.isConnected) break; clear(); p.classList.add('now'); if (list.length > 1) { const b = p.getBoundingClientRect(); if (b.top < 80 || b.bottom > innerHeight - 90) p.scrollIntoView({ block: 'center' }); } if (!await sayMix(p.dataset.mix)) break; }
+  if (gRun === me) { gRun = 0; clear(); idle(); }
+}
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-gall]'), p = e.target.closest('[data-gp]'); if (!a && !p) return; const box = e.target.closest('.gr');
+  if (a && gRun) { gRun = 0; hush(); $$('.gr .now').forEach(x => x.classList.remove('now')); a.textContent = '朗讀整段文法'; return; }
+  readGram(box, a ? $$('[data-mix]', box) : [p.closest('[data-mix]')]);
+});
 
 function lesson(id) {
   const u = unit(id); if (!u) return go('course'); const lvWords = UNITS.filter(x => x.lv === u.lv).flatMap(x => x.words), short = u.words.filter(w => w.e.split(' ').length <= 10 && w.e.split(' ').length > 2);
@@ -318,7 +344,7 @@ function proOne(id) {
   stepper({ key: 'pro-' + id, title: esc(p.t), sub: esc(p.desc), backTo: ['pro', '專業領域'], foot: p.gen ? '<p style="margin-top:40px"><small>這套教材由 AI 產生，重要術語請再查證。</small> <button type="button" class="btn del">刪除這套教材</button></p>' : '', steps: [
     { id: 'w', name: '術語', fn: wordStep(p.terms) },
     { id: 'q', name: '術語測驗', fn: quizStep('術語測驗', mk, 'listen') },
-    { id: 'p', name: '常用句', fn: (el, fin, c) => { el.innerHTML = `<h2>這幾句直接背起來</h2><div class="ex">${p.phrases.map(x => `<div>${sayB(x.e)}<div><b lang="en">${esc(x.e)}</b><br><span>${esc(x.z)}</span> <small>${esc(x.n)}</small></div></div>`).join('')}</div><h2 style="margin:20px 0 12px">跟著說</h2><div></div>`; speakBox(el.lastElementChild, p.phrases, { key: c.key, done: x => { const n = fin(); contBtn(x, n.t, n.go); } }); } },
+    { id: 'p', name: '常用句', fn: (el, fin, c) => { el.innerHTML = `<h2>這幾句直接背起來</h2><div class="ex">${p.phrases.map(x => `<div>${sayB(x.e)}<div><b lang="en">${tapWords(x.e)}</b><br><span>${esc(x.z)}</span> <small>${esc(x.n)}</small></div></div>`).join('')}</div><h2 style="margin:20px 0 12px">跟著說</h2><div></div>`; speakBox(el.lastElementChild, p.phrases, { key: c.key, done: x => { const n = fin(); contBtn(x, n.t, n.go); } }); } },
     { id: 't', name: '現場對話', fn: talkStep(p.talk) },
     { id: 'd', name: '讀文件', fn: (el, fin, c) => { el.innerHTML = `<h2>${esc(p.docT)}</h2><p class="mute">教學範例，公司與內容皆為虛構。點字可查義。</p><div class="doc" lang="en">${wrapWords(p.doc)}</div><h2 style="margin:26px 0 12px">讀懂了嗎？</h2><div></div>`; quiz(el.lastElementChild, p.ask.map(q => Q.mc(q)), { sk: 'read', ...c, done: (_, r) => { const n = fin(); nextBtn(r, n.t, n.go); } }); } },
     { id: 'r', name: '角色扮演', fn: (el, fin) => { el.innerHTML = `<h2>和 AI 實戰</h2><p>AI 會扮演你工作上遇到的人，一次說一兩句，並在你每次回覆後指出可以改進的地方。</p>`; contBtn(el, '開始角色扮演', () => { fin(); startChat({ t: p.t, role: p.role }); }); } }
@@ -337,7 +363,7 @@ function review() {
   const card = () => {
     if (i >= list.length) { if (list.length) { gain(4, 'see', 'review'); drawBook(); } return extra(); }
     const k = list[i], w = getWord(k), flip = S.srs[k][0] >= 2 && !!w.z, f = $('#fl');
-    f.innerHTML = `<div class="flash"><small>${i + 1} / ${list.length}</small><div class="big" ${flip ? '' : 'lang="en"'}>${esc(flip ? w.z : w.w)}</div>${flip ? '<p>英文怎麼說？</p>' : kkH(w) + sayB(w.w)}<div class="an" hidden>${picH(w, 'lg')}<p style="font-size:24px;font-weight:700">${esc(flip ? w.w : w.z)}</p>${flip ? kkH(w) : ''}${w.e ? `<div class="exm">${sayB(w.e)}<div><p lang="en">${esc(w.e)}</p><small>${esc(w.ez)}</small></div></div>` : ''}</div></div><button type="button" class="btn hot rv" style="width:100%">看答案</button>`;
+    f.innerHTML = `<div class="flash"><small>${i + 1} / ${list.length}</small><div class="big" ${flip ? '' : 'lang="en"'}>${esc(flip ? w.z : w.w)}</div>${flip ? '<p>英文怎麼說？</p>' : kkH(w) + sayB(w.w)}<div class="an" hidden>${picH(w, 'lg')}<p style="font-size:24px;font-weight:700">${esc(flip ? w.w : w.z)}</p>${flip ? kkH(w) : ''}${w.e ? `<div class="exm">${sayB(w.e)}<div><p lang="en">${tapWords(w.e)}</p><small>${esc(w.ez)}</small></div></div>` : ''}</div></div><button type="button" class="btn hot rv" style="width:100%">看答案</button>`;
     if (!flip) say(w.w);
     $('.rv', f).onclick = e => { $('.an', f).hidden = false; if (flip) say(w.w); const b = S.srs[k][0], nx = g => g === 0 ? 1 : GAP[Math.min(GAP.length - 1, b + g)]; const g = document.createElement('div'); g.className = 'grade'; g.innerHTML = [['忘了', 0], ['記得', 1], ['很簡單', 2]].map(([t, n]) => `<button type="button" class="btn" data-g="${n}">${t}<small>${n ? nx(n) + ' 天後' : '明天'}</small></button>`).join(''); e.target.replaceWith(g); $$('[data-g]', g).forEach(x => x.onclick = () => { const n = +x.dataset.g, box = n ? Math.min(GAP.length - 1, b + n) : 0; S.srs[k] = [box, day() + nx(n), Date.now()]; if (n) right++; gain(1, 'see'); i++; card(); }); g.children[1].focus({ preventScroll: true }); };
   }; page(''); card();
@@ -379,9 +405,9 @@ document.addEventListener('ai', () => { if (cur === 'tutor') { drawChat(); const
 /* ───── 設定 ───── */
 function me() {
   const s = S.set, sel = (id, v, o) => `<select class="field" id="${id}">${o.map(([a, t]) => `<option value="${a}" ${String(a) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
-  view.innerHTML = `<section class="band"><div class="lesson">${pageHead('設定')}<div class="set"><label for="s1">每日目標</label>${sel('s1', s.goal, [[15, '15 分，約 5 分鐘'], [30, '30 分，約 10 分鐘'], [60, '60 分，約 20 分鐘'], [100, '100 分，約 35 分鐘']])}<label for="s2">說話速度</label>${sel('s2', s.rate, [[.75, '慢'], [.88, '稍慢'], [1, '正常'], [1.2, '稍快']])}<label for="s3">發音來源</label>${sel('s3', s.src, [['claude', 'Claude 語音，較自然'], ['browser', '瀏覽器內建語音']])}<label for="s5">答對時語音複誦</label>${sel('s5', s.praise ?? 1, [[1, '開啟：說「答對了」再念答案'], [0, '關閉']])}<label for="s4">目前級別</label>${sel('s4', s.lv ?? 0, LEVELS.map(l => [l.n, l.cefr + ' ' + l.name]))}</div>
+  view.innerHTML = `<section class="band"><div class="lesson">${pageHead('設定')}<div class="set"><label for="s1">每日目標</label>${sel('s1', s.goal, [[15, '15 分，約 5 分鐘'], [30, '30 分，約 10 分鐘'], [60, '60 分，約 20 分鐘'], [100, '100 分，約 35 分鐘']])}${spdHtml()}<label for="s3">發音來源</label>${sel('s3', s.src, [['claude', 'Claude 語音，較自然'], ['browser', '瀏覽器內建語音']])}<label for="s5">答對時語音複誦</label>${sel('s5', s.praise ?? 1, [[1, '開啟：說「答對了」再念答案'], [0, '關閉']])}<label for="s4">目前級別</label>${sel('s4', s.lv ?? 0, LEVELS.map(l => [l.n, l.cefr + ' ' + l.name]))}</div>
     <div class="row next">${sayB('Practice a little every day, and speak out loud.')}<span>試聽</span></div>${inClaude ? '' : `<h2 style="margin-top:36px">線上 AI</h2><p class="mute">作文批改、家教和自製教材會送到你的 Apps Script，再由 Google Gemini 回答。請不要輸入個人機密。</p><form id="af" class="set"><label for="au">中繼站網址</label><input class="field" id="au" type="url" value="${esc(aiConf().url)}" placeholder="https://script.google.com/macros/s/…/exec"><label for="ac">通行碼</label><input class="field" id="ac" type="password" autocomplete="off" value="${esc(aiConf().code)}"><span></span><button class="btn hot">儲存並測試</button></form><p id="am" role="status">${sample ? '通行碼已儲存，AI 功能可以使用。' : ''}</p>`}<h2 style="margin-top:36px">學習紀錄</h2><p>${syncState}。</p><p class="mute">單字庫例句選自 <a href="https://tatoeba.org" target="_blank" rel="noopener">Tatoeba</a>（CC BY 2.0 FR），中譯經台灣用語轉換。選字參考 ECDICT 與 wordfreq。KK 音標由 CMU 發音字典轉換。插圖為 <a href="https://github.com/jdecked/twemoji" target="_blank" rel="noopener">Twemoji</a>（CC BY 4.0）。</p><p><button type="button" class="btn rz">清除所有紀錄</button></p></div></section>`;
-  const set = (k, v) => { S.set = { ...S.set, [k]: v, at: Date.now() }; save(); toast('已儲存'); }; $('#s1').onchange = e => set('goal', +e.target.value); $('#s2').onchange = e => set('rate', +e.target.value); $('#s5').onchange = e => set('praise', +e.target.value); $('#s3').onchange = e => set('src', e.target.value); $('#s4').onchange = e => { curLv = +e.target.value; set('lv', curLv); };
+  const set = (k, v) => { S.set = { ...S.set, [k]: v, at: Date.now() }; save(); toast('已儲存'); }; $('#s1').onchange = e => set('goal', +e.target.value); bindSpd(view); $('#s5').onchange = e => set('praise', +e.target.value); $('#s3').onchange = e => set('src', e.target.value); $('#s4').onchange = e => { curLv = +e.target.value; set('lv', curLv); };
   const af = $('#af'), backTo = unlockFrom; unlockFrom = '';
   const okMsg = t => { const m = $('#am'); m.textContent = t; if (backTo) { const a = document.createElement('a'); a.className = 'btn hot'; a.href = '#' + backTo; a.textContent = '回到剛才的頁面'; a.style.marginInlineStart = '12px'; m.append(a); } };
   if (af && backTo) { $('#am').textContent = '使用 AI 功能前，請先輸入通行碼。'; setTimeout(() => { af.scrollIntoView({ block: 'center' }); $('#ac')?.focus({ preventScroll: true }); }, 60); }
@@ -399,11 +425,12 @@ function me() {
 /* ───── 查字小窗 ───── */
 const pop = $('#pop'); let popN = 0;
 function showWord(t, ctx) {
-  const n = ++popN, w = lookup(t), close = '<button type="button" class="btn" data-x>關閉</button>';
-  const draw = x => { pop.innerHTML = `<div class="row" style="flex-wrap:nowrap;align-items:start">${sayB(x.w)}<div><b lang="en" style="font-size:22px">${esc(x.w)}</b> <small>${esc(x.p)}</small> ${kkH(x)}<p>${esc(x.z)}</p></div>${picH(x, 'sm')}</div>${x.e ? `<div class="exm">${sayB(x.e)}<div><p lang="en">${esc(x.e)}</p><small>${esc(x.ez)}</small></div></div>` : ''}<div class="row" style="margin-top:14px"><button type="button" class="btn hot" data-a>加入複習</button>${close}</div>`; $('[data-a]', pop).onclick = () => { if (!getWord(x.w.toLowerCase())) S.own[x.w.toLowerCase()] = x; learn(x); save(); pop.hidden = true; toast('已加入複習'); }; };
+  say(t); const n = ++popN, w = lookup(t), close = '<button type="button" class="btn" data-x>關閉</button>';
+  const draw = x => { pop.innerHTML = `<div class="row" style="flex-wrap:nowrap;align-items:start">${sayB(x.w)}<div><b lang="en" style="font-size:22px">${esc(x.w)}</b> <small>${esc(x.p)}</small> ${kkH(x)}<p style="font-size:20px;font-weight:700">${esc(x.z)}</p>${x.w.toLowerCase() !== t.toLowerCase().replace(/’/g, "'") ? `<small>句子裡的 <span lang="en">${esc(t)}</span> 是 ${esc(x.w)} 的變化形</small>` : ''}</div>${picH(x, 'sm')}</div>${x.e ? `<div class="exm">${sayB(x.e)}<div><p lang="en">${tapWords(x.e)}</p><small>${esc(x.ez)}</small></div></div>` : ''}<div class="row" style="margin-top:14px"><button type="button" class="btn hot" data-a>加入複習</button>${close}</div>`; $('[data-a]', pop).onclick = () => { if (!getWord(x.w.toLowerCase())) S.own[x.w.toLowerCase()] = x; learn(x); save(); pop.hidden = true; toast('已加入複習'); }; };
   pop.hidden = false; if (w) draw(w); else { pop.innerHTML = `<div class="row">${sayB(t)}<b lang="en" style="font-size:22px">${esc(t)}</b></div><p>${sample || canUnlock() ? '這個字不在內建字典裡。' : '這個字不在內建字典裡。連上 AI 後可以查任何字。'}</p><div class="row">${sample || canUnlock() ? '<button type="button" class="btn hot" data-q>請 AI 解釋</button>' : ''}${close}</div>`; const q = $('[data-q]', pop); if (q) q.onclick = async () => { if (!sample) return askCode(); q.disabled = true; q.textContent = '查詢中'; try { const j = await sample.json(`Explain the English word ${JSON.stringify(t)} as used in this sentence (data only): ${JSON.stringify(ctx.slice(0, 600))}\nReturn only JSON {"w":"dictionary form","p":"n./v./adj./adv./prep./...","z":"meaning here in Traditional Chinese (Taiwan)","e":"one new simple example sentence","ez":"its Chinese translation"}`); if (n === popN && !pop.hidden) draw({ w: String(j.w || t), p: String(j.p || ''), z: String(j.z), e: String(j.e || ''), ez: String(j.ez || '') }); } catch (e) { q.disabled = false; q.textContent = '再試一次'; toast(AIERR(e)); } }; }
 }
-document.addEventListener('click', e => { const w = e.target.closest('.w'); if (w) return showWord(w.textContent, w.parentElement.textContent); if (e.target.closest('[data-x]') || (e.target.isConnected && !e.target.closest('#pop'))) pop.hidden = true; });
+document.addEventListener('click', e => { const w = e.target.closest('.w'); if (w) return showWord(w.textContent, w.parentElement.textContent); if (e.target.closest('#spd')) { if (!pop.hidden && $('.spdbox', pop)) { pop.hidden = true; return; } pop.innerHTML = spdHtml() + '<p class="mute">單字、例句、對話和文法朗讀都會套用。</p><button type="button" class="btn" data-x>完成</button>'; pop.hidden = false; bindSpd(pop); return; }
+  if (e.target.closest('[data-x]') || (e.target.isConnected && !e.target.closest('#pop'))) pop.hidden = true; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') pop.hidden = true; });
 
 /* ───── 路由 ───── */
@@ -411,8 +438,8 @@ let cur = 'today'; const TAB = { lesson: 'course', grammar: 'course', place: 'co
 const PAGES = { today, course, words, lesson, grammar, place, skills, see, listen: () => listenPage(), speak: () => speakPage(), read: id => id ? readOne(id) : readList(), write: writePage, sing, pro: id => id ? proOne(id) : pros(), review, tutor, me };
 const go = h => { if (location.hash === '#' + h) route(); else location.hash = h; };
 function route() {
-  const h = location.hash.slice(1) || 'today', i = h.indexOf('-'), a = i < 0 ? h : h.slice(0, i), id = i < 0 ? '' : h.slice(i + 1); hush(); if (micUser) mic?.stop().catch(() => { }); songRun = 0; ac?.close(); ac = null; pop.hidden = true;
+  const h = location.hash.slice(1) || 'today', i = h.indexOf('-'), a = i < 0 ? h : h.slice(0, i), id = i < 0 ? '' : h.slice(i + 1); hush(); gRun = 0; if (micUser) mic?.stop().catch(() => { }); songRun = 0; ac?.close(); ac = null; pop.hidden = true;
   cur = PAGES[a] ? a : 'today'; $$('#nav a').forEach(x => x.hash.slice(1) === (TAB[cur] || cur) ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')); PAGES[cur](id); scrollTo(0, 0);
 }
-addEventListener('hashchange', route); document.addEventListener('synced', () => { if (cur === 'today' || cur === 'course') route(); });
+addEventListener('hashchange', route); spdLabel(); document.addEventListener('synced', () => { spdLabel(); if (cur === 'today' || cur === 'course') route(); });
 route();

@@ -73,42 +73,70 @@ const learn = w => { const k = w.w.toLowerCase(); if (!S.srs[k] || S.srs[k][0] <
 const lapse = w => { S.srs[w.w.toLowerCase()] = [0, day(), Date.now()]; };
 const due = () => Object.keys(S.srs).filter(k => S.srs[k][0] >= 0 && S.srs[k][1] <= day() && getWord(k));
 const known = () => Object.values(S.srs).filter(x => x[0] >= 3).length;
-function lookup(s) {
-  const k = s.toLowerCase().replace(/’/g, "'"); const t = [k, k.replace(/'s$/, ''), k.replace(/ies$/, 'y'), k.replace(/es$/, ''), k.replace(/s$/, ''), k.replace(/ied$/, 'y'), k.replace(/d$/, ''), k.replace(/ed$/, ''), k.replace(/ing$/, ''), k.replace(/ing$/, 'e'), k.replace(/ly$/, '')];
-  for (const x of t) { const w = getWord(x); if (w) return w; }
-  const v = IRREG.find(r => r.slice(0, 3).some(c => c.split(' / ').includes(k))); return v ? { w: v[0], p: 'v.', z: v[3], e: '', ez: '' } : null;
+function lookup(s) {   // 變化形也查得到：複數、過去式、比較級、縮寫
+  const k = s.toLowerCase().replace(/[’‘]/g, "'").replace(/[-']+$/, '');
+  const f = FORMS[k]; if (f) return f[0] === '=' ? lookup(f.slice(1)) : { w: s.replace(/[’‘]/g, "'"), p: '', z: f, e: '', ez: '' };
+  const own = getWord(k); if (own) return own;
+  const v = IRREG.find(r => r.slice(0, 3).some(c => c.split(' / ').includes(k))); if (v) return getWord(v[0]) || { w: v[0], p: 'v.', z: v[3], e: '', ez: '' };
+  const c = [], end = (e, ...to) => { if (k.endsWith(e) && k.length - e.length > 1) to.forEach(t => c.push(k.slice(0, -e.length) + t)); };
+  end("'s", ''); end("s'", 's', ''); end('s', ''); end('ies', 'y'); end('es', ''); end('ied', 'y'); end('d', ''); end('ed', ''); end('ing', 'e', ''); end('ier', 'y'); end('iest', 'y'); end('r', ''); end('er', ''); end('st', ''); end('est', ''); end('ily', 'y'); end('ly', '', 'le');
+  const d = /^(.*?([b-df-hj-np-tv-z]))\2(ed|ing|er|est)$/.exec(k); if (d) c.push(d[1]);
+  for (const x of c) { const w = FORMS[x] ? lookup(x) : getWord(x); if (w) return w; }
+  return k.includes('-') ? { w: s, p: '', z: k.split('-').map(x => lookup(x)?.z.split('、')[0] || x).join('＋'), e: '', ez: '' } : null;
 }
 
 /* ── 發音：優先使用 Claude 語音，失敗時改用瀏覽器語音 ── */
 let tts = null, sayId = 0; cap('tts').then(t => { tts = t; });
 const synth = window.speechSynthesis; let voices = []; const loadV = () => { voices = synth ? synth.getVoices().filter(v => /^en/i.test(v.lang)) : []; }; loadV(); synth?.addEventListener?.('voiceschanged', loadV);
+// 朗讀速度：0.4 到 1.3，預設 0.8（適合初學者）
+const speed = () => S.set.spd ?? (S.set.rate !== 1 ? S.set.rate : .8);
+const claudeVoice = r => tts && S.set.src === 'claude' && (r >= .7 || !voices.length);   // Claude 語音最慢 0.7，更慢時改用瀏覽器語音
+const clampR = r => Math.min(1.5, Math.max(.7, r));
 function browserSay(text, rate, alt, zh) {
   return new Promise(res => {
     if (!synth) { toast('這個瀏覽器沒有英文語音'); return res(false); }
     synth.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = zh ? 'zh-TW' : 'en-US'; u.rate = rate;
     const us = voices.filter(v => /en[-_]US/i.test(v.lang)), pool = us.length ? us : voices; if (zh) { const v = synth.getVoices().filter(v => /^zh/i.test(v.lang)); const t = v.find(v => /TW|Hant/i.test(v.lang)) || v[0]; if (t) u.voice = t; } else if (pool.length) u.voice = pool[alt ? 1 % pool.length : 0];
-    const t = setTimeout(() => res(true), 2500 + text.length * 130 / rate); u.onend = u.onerror = () => { clearTimeout(t); res(true); }; synth.speak(u);
+    const t = setTimeout(() => res(true), 3000 + text.length * (zh ? 330 : 140) / rate); u.onend = u.onerror = () => { clearTimeout(t); res(true); }; synth.speak(u);
   });
 }
 function hush() { sayId++; try { tts?.stop(); } catch { } synth?.cancel(); }
 async function say(text, { slow, alt } = {}) {
-  hush(); const me = sayId, rate = Math.min(1.5, Math.max(.7, S.set.rate * (slow ? .72 : 1)));
-  if (tts && S.set.src === 'claude') {
+  hush(); const me = sayId, rate = Math.max(.35, speed() * (slow ? .7 : 1));
+  if (claudeVoice(rate)) {
     const t0 = Date.now();
-    try { await tts.speak(text, { rate, language: 'en', voice: alt ? 'glassy' : 'buttery' }); return me === sayId; }
+    try { await tts.speak(text, { rate: clampR(rate), language: 'en', voice: alt ? 'glassy' : 'buttery' }); return me === sayId; }
     catch (e) { if (me !== sayId) return false; if (e?.code === 'not_granted') tts = null; if (Date.now() - t0 > 2500) return false; }
   }
   await browserSay(text, rate, alt); return me === sayId;
 }
 // 答對時：先說「答對了」，再把答案念一遍
 async function praise(en) {
-  if (S.set.praise === 0) return; hush(); const me = sayId, rate = Math.min(1.5, Math.max(.7, S.set.rate));
-  if (tts && S.set.src === 'claude') {
+  if (S.set.praise === 0) return; hush(); const me = sayId, rate = speed();
+  if (claudeVoice(rate)) {
     const t0 = Date.now();
-    try { await tts.speak([{ text: '答對了！', language: 'zh' }, ...(en ? [{ text: en, language: 'en' }] : [])], { rate }); return; }
+    try { await tts.speak([{ text: '答對了！', language: 'zh' }, ...(en ? [{ text: en, language: 'en' }] : [])], { rate: clampR(rate) }); return; }
     catch (e) { if (me !== sayId) return; if (e?.code === 'not_granted') tts = null; if (Date.now() - t0 > 2500) return; }
   }
   await browserSay('答對了！', 1, 0, true); if (en && me === sayId) await browserSay(en, rate);
+}
+// 中英夾雜的文字：中文用中文語音、英文用英文語音，依序念出
+function mixParts(t) {
+  t = t.replace(/\s*[／/]\s*/g, '，').replace(/→/g, '，變成，').replace(/＋/g, '，加，').replace(/＝/g, '，等於，').replace(/_{2,}/g, '，空格，').replace(/[「」『』（）()]/g, ' ');
+  const out = []; for (const m of t.matchAll(/[A-Za-z][A-Za-z0-9'’,.?!:;…\- ]*|[^A-Za-z]+/g)) {
+    const en = /[A-Za-z]/.test(m[0]); if (!en && !/[\u4e00-\u9fff\u3105-\u3129\d]/.test(m[0])) continue;
+    if (en) out.push({ text: m[0].trim(), en }); else for (const x of m[0].split(/(?<=[。；！？])/)) if (/[\u4e00-\u9fff\u3105-\u3129\d]/.test(x)) out.push({ text: x.replace(/^[\s，、。；：]+/, '').trim(), en: false });
+  } return out;
+}
+async function sayMix(text) {
+  hush(); const me = sayId, rate = speed(), zr = Math.min(1.1, rate + .15), ps = mixParts(text);
+  if (claudeVoice(rate)) {
+    const t0 = Date.now();
+    try { await tts.speak(ps.map(p => ({ text: p.text, language: p.en ? 'en' : 'zh', rate: clampR(p.en ? rate : zr) }))); return me === sayId; }
+    catch (e) { if (me !== sayId) return false; if (e?.code === 'not_granted') tts = null; if (Date.now() - t0 > 2500) return false; }
+  }
+  for (const p of ps) { await browserSay(p.text, p.en ? rate : zr, 0, !p.en); if (me !== sayId) return false; }
+  return true;
 }
 const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg>';
 const sayB = (t, slow) => `<button class="say${slow ? ' slow' : ''}" type="button" data-say="${esc(t)}"${slow ? ' data-slow="1"' : ''} aria-label="${slow ? '慢速播放' : '播放'}：${esc(t.slice(0, 40))}">${slow ? '慢' : ICON}</button>`;
